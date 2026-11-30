@@ -48,6 +48,9 @@ ROOT = Path(__file__).resolve().parents[2]
 DATA = Path.home() / "bopogram-data" / "neural"
 MIN_LEN, MAX_LEN = 4, 40
 USUAL = 0.9
+# make_data.py keeps one position for a run of digits or Latin letters, and
+# for punctuation or a character without a reading; the text itself is gone.
+SHOWN = {"<n>": "＃", "<e>": "Ａ", "<p>": "・", "<x>": "？"}
 
 
 SCHEMA = """
@@ -119,7 +122,7 @@ def draw_arrays(rng, data_dir: Path):
         if stem not in loaded:
             loaded[stem] = (np.load(stem + ".chars.npy", mmap_mode="r"), np.load(stem + ".syls.npy", mmap_mode="r"))
         c, s = loaded[stem]
-        text = "".join(chars[x] if len(chars[x]) == 1 else "□" for x in c[a:b])
+        text = "".join(chars[x] if len(chars[x]) == 1 else SHOWN.get(chars[x], "□") for x in c[a:b])
         syl = [sylls[x] if x > 0 else "" for x in s[a:b]]
         ref = f"{Path(stem).parent.name}/{Path(stem).name}#{k}"
         yield ref, text, syl
@@ -178,6 +181,7 @@ main{max-width:960px;margin:0 auto;padding:24px 16px}
 .c{display:inline-flex;flex-direction:column;align-items:center;padding:4px 3px;border-radius:6px;min-width:2.2em}
 .c .r{font-size:13px;color:var(--muted);height:1.4em;white-space:nowrap}
 .c .h{font-size:34px}
+.c.o .h{color:var(--muted)}
 .c.p{background:var(--poly);cursor:pointer}
 .c.u{background:transparent;border-bottom:2px dashed var(--line);border-radius:0;cursor:pointer}
 .c.w{background:var(--wrong)}
@@ -198,7 +202,7 @@ button.main{background:var(--accent);border-color:var(--accent);color:#fff}
 </div>
 <div class="help">黃底：多音字，而且標的不是它最常見的讀音，請仔細看。虛線：多音字，標的是最常見的讀音，掃過即可。<br>
 讀音錯了就點那個字，選出正確的讀音（變紅）；選「原本」可以改回。<br>
-只看「這句話裡這個字該怎麼念」：輕聲和本調、「一」「不」變調前後的寫法都算對。非中文字顯示為 □。</div>
+只看「這句話裡這個字該怎麼念」：輕聲和本調、「一」「不」變調前後的寫法都算對。語料裡沒有保存原文的位置以灰色符號顯示：＃ 數字、Ａ 英文、・ 標點、？ 罕用字。</div>
 <div id="menu"></div>
 </main><script>
 let n=1,total=0,item=null,fixes={};
@@ -217,6 +221,7 @@ function draw(){
     const opts=item.options[i]; const syl=fixes[i]||item.syls[i];
     d.innerHTML='<span class="r"></span><span class="h"></span>';
     d.firstChild.textContent=syl==='-'?'':syl; d.lastChild.textContent=ch;
+    if(syl==='-') d.classList.add('o');
     if(opts){d.classList.add(opts.usual?'u':'p'); d.onclick=e=>menu(e,i,opts.opts)}
     if(fixes[i]) d.classList.add('w');
     s.appendChild(d);
@@ -258,7 +263,7 @@ def cmd_serve(args) -> None:
         def log_message(self, *a):
             pass
 
-        def do_GET(self):
+        def do_GET(self):  # noqa: C901
             db = sqlite3.connect(db_path)
             total = db.execute("SELECT COUNT(*) FROM item").fetchone()[0]
             if self.path == "/":
