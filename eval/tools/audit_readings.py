@@ -26,7 +26,8 @@ and pick the right one. Enter: this sentence is checked, next. Decisions are
 saved in DB at once; stop and continue any time.
 
 `report` prints, per stratum: sentences checked, how many had a wrong reading,
-the share with a 95% Wilson interval (among sentences with a polyphonic
+the share with a 95% Wilson interval (a correction that only swaps the
+neutral tone for a tone, or back, is listed but not counted) (among sentences with a polyphonic
 character, and scaled to all sentences), and the wrong (character, reading)
 pairs. --fixes writes the corrections as id, text, position, char, was, right.
 """
@@ -311,6 +312,20 @@ def cmd_serve(args) -> None:
 
 # -- report -----------------------------------------------------------------
 
+TONES = "ˊˇˋ˙"
+
+
+def tone_only(a: str, b: str) -> bool:
+    """Neutral tone against a tone (˙ㄍㄜ / ㄍㄜˋ): typists write both, the engine
+    accepts both, and the generated readings mix them on purpose."""
+    bare = lambda s: "".join(c for c in s if c not in TONES)  # noqa: E731
+    return bare(a) == bare(b) and (a.startswith("˙") or b.startswith("˙"))
+
+
+def real_fixes(syls: list[str], fixes: dict) -> dict:
+    return {i: r for i, r in fixes.items() if not tone_only(syls[int(i)], r)}
+
+
 def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
     if n == 0:
         return 0.0, 1.0
@@ -330,10 +345,16 @@ def cmd_report(args) -> None:
     for name, (drawn, kept) in strata.items():
         mine = [r for r in rows if r[0] == name]
         n = len(mine)
-        bad = [r for r in mine if json.loads(r[5])]
+        bad = [r for r in mine if real_fixes(r[3].split(), json.loads(r[5]))]
+        tone = Counter()
+        for r in mine:
+            syls = r[3].split()
+            for i, right in json.loads(r[5]).items():
+                if tone_only(syls[int(i)], right):
+                    tone[(r[2][int(i)], syls[int(i)], right)] += 1
         positions = sum(len(json.loads(r[4])) for r in mine)
         unusual = sum(1 for r in mine for o in json.loads(r[4]).values() if not o['usual'])
-        wrong_pos = sum(len(json.loads(r[5])) for r in bad)
+        wrong_pos = sum(len(real_fixes(r[3].split(), json.loads(r[5]))) for r in bad)
         share = kept / drawn if drawn else 0
         lo, hi = wilson(len(bad), n)
         print(f"\n[{name}] checked {n} sentences (skipped {skipped[name]}); {len(bad)} had a wrong reading")
@@ -346,10 +367,13 @@ def cmd_report(args) -> None:
         pairs = Counter()
         for r in bad:
             syls = r[3].split()
-            for i, right in json.loads(r[5]).items():
+            for i, right in real_fixes(syls, json.loads(r[5])).items():
                 i = int(i)
                 pairs[(r[2][i], syls[i], right)] += 1
                 out.append((name, r[1], r[2], i, r[2][i], syls[i], right))
+        if tone:
+            print("  tone spelling only (not counted): " + "  ".join(
+                f"{c} {a}→{b}" + (f" x{k}" if k > 1 else "") for (c, a, b), k in tone.most_common()))
         if pairs:
             print("  wrong readings: " + "  ".join(f"{c} {a}→{b}" + (f" x{k}" if k > 1 else "") for (c, a, b), k in pairs.most_common()))
     if args.fixes:
