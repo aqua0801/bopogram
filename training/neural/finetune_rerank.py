@@ -4,6 +4,7 @@
 Usage (from training/):
     uv run python neural/finetune_rerank.py INIT_CKPT DATA_DIR RUN_DIR --val HELDOUT_DIR
         [--steps 6000] [--batch 32] [--lr 5e-5] [--weight 0.5] [--lm 1.0]
+        [--extra EXTRA_DIR --extra-share 0.5]
 
 DATA_DIR holds make_rerank_data.py's shards; --val its --heldout output, for
 validation (the starting model never saw those sentences, so it has no unfair advantage). For each example the model scores every candidate exactly as the
@@ -13,6 +14,9 @@ the candidate, end of line), and the engine's choice is the highest
 Loss = cross-entropy of the right candidate under softmax(z), plus `lm` times
 the usual next-character loss on the right sentence, which keeps the model a
 language model (its scores stay on the same scale).
+
+--extra adds a second pool of examples (for instance make_confusion_data.py's
+output); each batch then draws --extra-share of its examples from it.
 
 RUN_DIR receives last.pt (with the optimizer, for resuming; written
 atomically), stepN.pt at every evaluation, and log.tsv. Validation reports how
@@ -124,6 +128,8 @@ def main() -> None:
     ap.add_argument("--lm", type=float, default=1.0, help="weight of the next-character loss")
     ap.add_argument("--eval-every", type=int, default=1000)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--extra", type=Path, help="a second pool of examples (make_rerank_data.py format)")
+    ap.add_argument("--extra-share", type=float, default=0.5, help="share of each batch drawn from --extra")
     ap.add_argument("--drop-de", action="store_true",
                     help="leave out examples where a candidate differs from the right one only in 的/地/得: "
                          "blogs write 的 for all three, and the model should not learn that")
@@ -140,6 +146,10 @@ def main() -> None:
         n = len(train)
         train = [ex for ex in train if not any(de_only(ex["gold"], h["text"]) for h in ex["hyps"])]
         print(f"--drop-de: {n - len(train)} examples left out", flush=True)
+    extra = read(args.extra) if args.extra else []
+    n_extra = round(args.batch * args.extra_share) if extra else 0
+    if extra:
+        print(f"{len(extra)} extra examples, {n_extra} of every {args.batch} drawn from them", flush=True)
     print(f"{len(train)} training examples, {len(val)} for validation "
           f"({sum(ex['label'] != 0 for ex in train)} where the n-gram's first is wrong)", flush=True)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01, betas=(0.9, 0.98))
@@ -171,7 +181,7 @@ def main() -> None:
     model.train()
     t0, run_rank, run_lm, run_n = time.time(), 0.0, 0.0, 0
     while step < args.steps:
-        batch = rng.sample(train, args.batch)
+        batch = rng.sample(train, args.batch - n_extra) + (rng.sample(extra, n_extra) if n_extra else [])
         lr = args.lr * min(1.0, (step + 1) / args.warmup) * (0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * step / args.steps)))
         for g in opt.param_groups:
             g["lr"] = lr
