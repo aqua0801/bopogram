@@ -14,6 +14,10 @@ The estimate is the average of two views, because neither is right alone:
   * the character standing alone, as readings.py assigns it (the hand-made
     shares of single_char_readings.tsv, or the fixed default).
 Shards are memory-mapped and counted one at a time.
+
+The particle reading ˙ㄉㄜ of 地 and 得 is written as 1: choosing among
+的 / 地 / 得 is the style rule's job, and the prior should not push 地 and 得
+towards 的 (with the engine's weight 1.0 it did; test set, 2026-11-30).
 """
 
 from __future__ import annotations
@@ -28,6 +32,9 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from readings import Readings  # noqa: E402
+
+
+FREE = {("地", "˙ㄉㄜ"), ("得", "˙ㄉㄜ")}
 
 
 def main() -> None:
@@ -61,6 +68,8 @@ def main() -> None:
     tmp = out.with_suffix(".tmp")
     with open(tmp, "w", encoding="utf-8") as fh:
         for ch, syl, p, _ in rows:
+            if (ch, syl) in FREE:
+                p = 1.0
             fh.write(f"{ch}\t{syl}\t{p:.6f}\n")
     os.replace(tmp, out)
     print(f"{len(rows)} (character, reading) pairs for {len(seen)} characters")
