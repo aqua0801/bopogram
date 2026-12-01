@@ -76,6 +76,9 @@ class SessionCache:
             else:
                 del self._count[old], self._inv_p[old]
 
+    def __contains__(self, word: str) -> bool:
+        return word in self._count
+
     def bonus(self, prev: str | None, word: str) -> float:
         """Added log score for `word` (the previous word does not matter)."""
         c = self._count.get(word)

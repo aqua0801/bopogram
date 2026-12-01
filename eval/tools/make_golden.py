@@ -153,6 +153,15 @@ def run_recent() -> list[dict]:
           {"op": "text", "text": "我最近在學寫程式"}, {"op": "commit"}, blank,
           {"op": "learning", "enabled": True}]
     r += typed                                       # 城市很難: text typed with learning off is not kept
+    # word_bias (她 below 他) is skipped for a word in the cache: one 她 in ~440
+    # characters gives too small a bonus to beat the bias, but no bias is applied.
+    r += [{"op": "clear_recent"}]
+    for _ in range(8):
+        for clause in ("今天天氣很好，", "我們一家人早上出門去公園散步，", "中午在附近的餐廳吃飯，",
+                       "下午去書店買了幾本書，", "晚上回家一起看電影，"):
+            r += [{"op": "text", "text": clause}, {"op": "commit"}]
+    r += [{"op": "text", "text": "妹妹說她想吃冰"}, {"op": "commit"}, blank]
+    r += typing("ㄨㄛˇ ㄍㄣ ㄊㄚ ㄕㄨㄛ") + [{"op": "candidates"}, {"op": "commit"}]  # 我跟她說
     return r
 
 

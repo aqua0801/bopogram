@@ -20,7 +20,7 @@ class Clock:
         return self.t
 
 
-def make(strength=0.1):
+def make(strength=0.1, word_bias=None):
     tmp = tempfile.NamedTemporaryFile("w", suffix=".tsv", delete=False, encoding="utf-8")
     tmp.write(DICT)
     tmp.close()
@@ -28,7 +28,9 @@ def make(strength=0.1):
     cache = SessionCache(lexicon, lm, strength=strength, chars=20, idle_minutes=30, clock=clock)
 
     def new_decoder():
-        return Decoder(lexicon, lm, extra_score=cache.bonus)
+        d = Decoder(lexicon, lm, extra_score=cache.bonus, word_bias=word_bias)
+        d.bias_exempt = cache.__contains__
+        return d
 
     engine = SimpleNamespace(lexicon=lexicon, lm=lm, new_decoder=new_decoder, user=None, session_cache=cache)
     return Session(engine), cache, clock
@@ -73,6 +75,17 @@ class SessionCacheTest(unittest.TestCase):
         type_keys(s, "ru8 ")
         self.assertEqual(len(cache), 0)
         self.assertEqual(s.preedit(), "家")
+
+    def test_word_bias_is_skipped_for_a_recent_word(self):
+        s, cache, _ = make(word_bias={"加": -5.0})
+        cache.add("我")
+        type_keys(s, "ru8 ")
+        self.assertEqual(s.preedit(), "家")  # bias applies: no evidence for 加
+        s.escape()
+        cache.clear()
+        cache.add("加")
+        type_keys(s, "ru8 ")
+        self.assertEqual(s.preedit(), "加")  # committed recently: no bias, cache bonus wins
 
     def test_engine_hands_an_empty_cache_to_its_decoders(self):
         from bopogram.engine import Engine

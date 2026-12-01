@@ -84,6 +84,9 @@ class Decoder:
         self.eos_weight = eos_weight      # weight of ln P(end of sentence) when ranking results
         # Fixed log-score added to particular words wherever they are used (see Engine).
         self.word_bias = word_bias or {}
+        # Optional callable(word) -> bool: True when there is evidence for the word (it
+        # was committed recently), and its word_bias, a no-evidence default, is skipped.
+        self.bias_exempt = None
         # "casual": a lone neutral-tone ㄉㄜ is always 的 unless the user picks otherwise.
         # "formal": the language model chooses between 的 / 地 / 得.
         self.style = style
@@ -283,7 +286,7 @@ class Decoder:
                 bonus = self._position_score(i, word) if self.position_scores is not None else 0.0
                 if lex.user_bonus and lex.is_user(word, key):
                     bonus += lex.user_bonus
-                elif word in self.word_bias:
+                elif word in self.word_bias and not (self.bias_exempt and self.bias_exempt(word)):
                     bonus += self.word_bias[word]
                 # A literal is scored as the token class the model was trained with
                 # (punctuation, Latin, digits); a space does not touch the model.

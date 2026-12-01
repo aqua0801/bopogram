@@ -177,6 +177,10 @@ class Engine:
     def new_decoder(self) -> Decoder:
         """A decoder with its own buffer, sharing this engine's dictionary and models."""
         decoder = Decoder(self.lexicon, self.lm, extra_score=self._extra_score(), **self._decoder_args)
+        if self.session_cache is not None:
+            # word_bias (她 / 它 below 他) is the choice without evidence; a word committed
+            # recently is evidence, so its bias is skipped (session-cache.md).
+            decoder.bias_exempt = self.session_cache.__contains__
         decoder.merge = self.charlm is None
         return decoder
 
