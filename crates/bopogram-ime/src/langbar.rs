@@ -2,7 +2,8 @@
 //! while this input method is selected.
 //!
 //! Left click switches Chinese/English. Right click opens a small menu:
-//! the settings window and the casual/formal style. The settings window is a
+//! the settings window, the casual/formal style and clearing the recently
+//! committed words. The settings window is a
 //! separate program (`bopogram-settings.exe`); nothing of it lives here.
 //!
 //! Windows may ask for the menu in two ways, depending on its version: it
@@ -30,6 +31,7 @@ use crate::{guard, wide};
 const MENU_SETTINGS: u32 = 1;
 const MENU_CASUAL: u32 = 2;
 const MENU_FORMAL: u32 = 3;
+const MENU_CLEAR_RECENT: u32 = 4;
 const SINK_COOKIE: u32 = 1;
 
 // Connection point errors (olectl.h).
@@ -41,6 +43,7 @@ const TEXT_SETTINGS: &str = "設定…";
 // Menu items cannot carry tooltips; the settings window explains them.
 const TEXT_CASUAL: &str = "口語";
 const TEXT_FORMAL: &str = "正式";
+const TEXT_CLEAR_RECENT: &str = "清除最近用詞";
 
 #[implement(ITfLangBarItemButton, ITfLangBarItem, ITfSource)]
 pub struct ModeButton {
@@ -57,6 +60,7 @@ impl ModeButton {
             MENU_SETTINGS => service::open_settings(),
             MENU_CASUAL => service::choose_style(&self.state, false),
             MENU_FORMAL => service::choose_style(&self.state, true),
+            MENU_CLEAR_RECENT => service::clear_recent(&self.state),
             _ => {}
         }
     }
@@ -68,13 +72,15 @@ impl ModeButton {
         let picked = unsafe {
             let Ok(menu) = CreatePopupMenu() else { return };
             let text = |s: &str| crate::wide_z(s);
-            let (settings, casual, formal_text) =
-                (text(TEXT_SETTINGS), text(TEXT_CASUAL), text(TEXT_FORMAL));
+            let (settings, casual, formal_text, clear_recent) =
+                (text(TEXT_SETTINGS), text(TEXT_CASUAL), text(TEXT_FORMAL), text(TEXT_CLEAR_RECENT));
             let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS as usize, PCWSTR(settings.as_ptr()));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(menu, checked(!formal), MENU_CASUAL as usize, PCWSTR(casual.as_ptr()));
             let _ =
                 AppendMenuW(menu, checked(formal), MENU_FORMAL as usize, PCWSTR(formal_text.as_ptr()));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(menu, MF_STRING, MENU_CLEAR_RECENT as usize, PCWSTR(clear_recent.as_ptr()));
             // A menu needs an owner window on this thread; a hidden one of
             // our own keeps the application's windows out of it.
             let owner = CreateWindowExW(
@@ -177,7 +183,9 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
             add(MENU_SETTINGS, 0, TEXT_SETTINGS)?;
             add(0, TF_LBMENUF_SEPARATOR, "")?;
             add(MENU_CASUAL, checked(!formal), TEXT_CASUAL)?;
-            add(MENU_FORMAL, checked(formal), TEXT_FORMAL)
+            add(MENU_FORMAL, checked(formal), TEXT_FORMAL)?;
+            add(0, TF_LBMENUF_SEPARATOR, "")?;
+            add(MENU_CLEAR_RECENT, 0, TEXT_CLEAR_RECENT)
         })
     }
 

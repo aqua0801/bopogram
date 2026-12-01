@@ -532,6 +532,13 @@ pub(crate) fn choose_style(state: &Shared, formal: bool) {
     settings::save_style(style);
 }
 
+/// Empty the engine's recently committed words, from the menu.
+pub(crate) fn clear_recent(state: &Shared) {
+    if let Some(done) = with_controller(state, |c| c.clear_recent()) {
+        tip(state, if done { "已清除最近用詞" } else { "無法清除最近用詞" });
+    }
+}
+
 /// Open the settings window, a separate program.
 pub(crate) fn open_settings() {
     if let Some(exe) = settings_path().filter(|exe| exe.exists() && crate::pipe::may_launch()) {

@@ -95,6 +95,8 @@ pub enum Op {
     /// Text before the cursor; only meaningful while nothing is being composed.
     Context(String),
     Learning(bool),
+    /// Empty the engine's recently committed words (the session cache).
+    ClearRecent,
     /// "casual" or "formal".
     Style(String),
     State,
@@ -128,6 +130,7 @@ impl Op {
             Op::Escape => "escape",
             Op::Context(_) => "context",
             Op::Learning(_) => "learning",
+            Op::ClearRecent => "clear_recent",
             Op::Style(_) => "style",
             Op::State => "state",
             Op::DictAdd { .. } => "dict_add",
@@ -153,6 +156,7 @@ impl Op {
             Op::Escape => json!({"op": "escape"}),
             Op::Context(text) => json!({"op": "context", "text": text}),
             Op::Learning(enabled) => json!({"op": "learning", "enabled": enabled}),
+            Op::ClearRecent => json!({"op": "clear_recent"}),
             Op::Style(style) => json!({"op": "style", "style": style}),
             Op::State => json!({"op": "state"}),
             Op::DictAdd { start, length } => json!({"op": "dict_add", "start": start, "length": length}),

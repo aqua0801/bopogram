@@ -1167,6 +1167,19 @@ impl<E: Engine> Controller<E> {
         }
     }
 
+    /// Empty the engine's recently committed words (the session cache, kept
+    /// in memory only, for the whole engine). A composition in progress is
+    /// left as it is. False if the engine said it could not (an engine
+    /// without the cache). An engine that is not running or still starting
+    /// has nothing remembered: true.
+    pub fn clear_recent(&mut self) -> bool {
+        match self.exchange(&Op::ClearRecent) {
+            Ok(response) => response.ok,
+            Err(Failure::Rejected) => false,
+            Err(_) => true,
+        }
+    }
+
     /// Turn the input method off for a password field, and back on after.
     /// A composition in progress is discarded, not committed.
     pub fn set_enabled(&mut self, enabled: bool) {
@@ -1791,6 +1804,24 @@ mod tests {
         assert!(c.composing());
         c.engine_mut().flush = Some("前面".into());
         assert_eq!(c.key_down(code(vk::RETURN)), eaten(Some("前面字")));
+    }
+
+    #[test]
+    fn clear_recent() {
+        let mut c = Controller::new(Fake::default());
+        c.key_down(key('j'));
+        c.engine_mut().log.clear();
+        assert!(c.clear_recent());
+        assert_eq!(c.engine_mut().log, [Op::ClearRecent]);
+        assert_eq!(c.preedit(), "j"); // the composition is left as it is
+
+        // An engine without the cache says no.
+        c.engine_mut().broken = true;
+        assert!(!c.clear_recent());
+        // No engine: nothing is remembered anywhere.
+        c.engine_mut().broken = false;
+        c.engine_mut().down = true;
+        assert!(c.clear_recent());
     }
 
     #[test]

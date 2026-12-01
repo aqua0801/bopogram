@@ -139,7 +139,7 @@ powershell -ExecutionPolicy Bypass -File D:\bopogram\crates\install\uninstall.ps
 （`bopogram.ico`，由 `bopogram-ime\src\icon.rs` 自行繪製產生）。
 
 - 左鍵：切換中／英（同單按 Shift）。
-- 右鍵：選單，可切換口語／正式，或開啟「設定…」。
+- 右鍵：選單，可切換口語／正式、開啟「設定…」，或「清除最近用詞」（輸入法只在記憶體中記住最近送出的約 2,000 字裡的詞，用來偏好同一篇文章裡打過的詞；閒置 30 分鐘或 host 結束時也會清空）。
 
 設定視窗（`bopogram-settings.exe`，也可以直接執行）的選項：
 
