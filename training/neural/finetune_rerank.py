@@ -59,12 +59,15 @@ def read(data_dir: Path) -> list[dict]:
     return [json.loads(line) for p in sorted(data_dir.glob("shard-*.jsonl")) for line in open(p, encoding="utf-8")]
 
 
+CONTEXT = 40  # characters of context (--context)
+
+
 def candidate_scores(model, examples, cid, bos, eos, max_len, device) -> list[torch.Tensor]:
     """charlm score of every candidate of every example (as the engine computes it)."""
     seqs, firsts, owner = [], [], []
     for k, ex in enumerate(examples):
         for h in ex["hyps"]:
-            s, f = sequence(ex["context"], h["text"], cid, bos, eos, max_len)
+            s, f = sequence(ex["context"], h["text"], cid, bos, eos, max_len, CONTEXT)
             seqs.append(s)
             firsts.append(f)
             owner.append(k)
@@ -88,7 +91,7 @@ def candidate_scores(model, examples, cid, bos, eos, max_len, device) -> list[to
 
 
 def lm_loss(model, examples, cid, bos, eos, max_len, device) -> torch.Tensor:
-    seqs = [sequence(ex["context"], ex["gold"], cid, bos, eos, max_len)[0] for ex in examples]
+    seqs = [sequence(ex["context"], ex["gold"], cid, bos, eos, max_len, CONTEXT)[0] for ex in examples]
     n = max(len(s) for s in seqs)
     ids = torch.zeros((len(seqs), n), dtype=torch.long)
     for i, s in enumerate(seqs):
@@ -128,6 +131,8 @@ def main() -> None:
     ap.add_argument("--lm", type=float, default=1.0, help="weight of the next-character loss")
     ap.add_argument("--eval-every", type=int, default=1000)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--context", type=int, default=40,
+                    help="characters of context the model reads (stored as rerank.context for the engine)")
     ap.add_argument("--extra", type=Path, help="a second pool of examples (make_rerank_data.py format)")
     ap.add_argument("--extra-share", type=float, default=0.5, help="share of each batch drawn from --extra")
     ap.add_argument("--drop-de", action="store_true",
@@ -135,6 +140,8 @@ def main() -> None:
                          "blogs write 的 for all three, and the model should not learn that")
     args = ap.parse_args()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    global CONTEXT
+    CONTEXT = args.context
     torch.manual_seed(args.seed)
     model, _ = load_lm(args.init, device)
     init = torch.load(args.init, map_location="cpu", weights_only=False)

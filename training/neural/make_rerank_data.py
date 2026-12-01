@@ -19,6 +19,11 @@ Half the sentences get the end of the previous line (up to 40 characters) as
 context. A sentence equal to, or containing, a sentence of 8 or more characters
 from an --exclude file (column "text") is skipped: the development and test sets.
 
+With --tsv ROWS --readings BOPOMOFO the sentences come instead from a table
+of typed text with the text before it (eval/tools/make_context_set.py --train:
+whole pages; readings from eval/tools/g2p.py), in file order; every row keeps
+the last --context characters of its context.
+
 Checkpoints: the sample is fixed by the seed and split into shards of SHARD
 sentences; each shard is written as OUT_DIR/shard-NNNN.jsonl when done, and
 existing shards are skipped on a re-run.
@@ -123,6 +128,25 @@ def sample(data_dir: Path, sources: dict[str, int], exclude: list[str], seed: in
     return out
 
 
+def sample_tsv(rows_path: Path, readings_path: Path, context_chars: int):
+    """[(source, context, gold, items)] from a table of rows and their readings."""
+    readings = {}
+    with open(readings_path, encoding="utf-8") as fh:
+        next(fh)
+        for line in fh:
+            rid, _, syls = line.rstrip("\n").partition("\t")
+            readings[rid] = syls.split()
+    out = []
+    with open(rows_path, encoding="utf-8", newline="") as fh:
+        for r in csv.DictReader(fh, delimiter="\t", quoting=csv.QUOTE_NONE):
+            items = readings.get(r["id"])
+            if not items or len(items) != len(r["text"]) or not MIN_LEN <= len(items) <= MAX_LEN:
+                continue
+            out.append(("pages", r["context"][-context_chars:] if context_chars else "", r["text"], items))
+    print(f"{rows_path.name}: {len(out)} sentences", flush=True)
+    return out
+
+
 def engine_config(cfg_path: Path) -> Path:
     """The runtime config without the character and neural models, written once by the
     main process (the workers only read it)."""
@@ -180,13 +204,19 @@ def main() -> None:
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--heldout", action="store_true", help="only the sentences the character model never saw")
+    ap.add_argument("--tsv", type=Path, help="rows with context (make_context_set.py --train) instead of DATA_DIR")
+    ap.add_argument("--readings", type=Path, help="g2p.py output for --tsv")
+    ap.add_argument("--context", type=int, default=CONTEXT, help="characters of context kept with --tsv")
     args = ap.parse_args()
     exclude = []
     for f in args.exclude:
         with open(f, encoding="utf-8", newline="") as fh:
             exclude += [r["text"] for r in csv.DictReader(fh, delimiter="\t", quoting=csv.QUOTE_NONE)]
     sources = {k: int(v) for k, v in (s.split("=") for s in args.sources.split(","))}
-    rows = sample(args.data_dir, sources, exclude, args.seed, args.heldout)
+    if args.tsv:
+        rows = sample_tsv(args.tsv, args.readings, args.context)
+    else:
+        rows = sample(args.data_dir, sources, exclude, args.seed, args.heldout)
     args.out_dir.mkdir(parents=True, exist_ok=True)
     jobs = []
     for n in range(0, len(rows), SHARD):

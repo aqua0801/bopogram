@@ -27,6 +27,14 @@ in 5 or more pages (site boilerplate such as 部落格全站分類) are not rows
 Ids are D<page>-<clause>, so the rows of a page can be grouped and replayed in
 order. The page id is in the note. The output is for tuning only (like the dev
 set) and stays out of git: the text belongs to the pages' authors.
+
+Training mode (--train SOURCE ...): the same rows from other files (5-7), for
+teaching the character model to use the text before the cursor
+(make_rerank_data.py --tsv). The re-ranking text is not excluded then, but every
+page containing text of this development set, the context test set, the dev or
+the test set is. Ids are P<page>-<clause>; --context-chars keeps only the end of
+each context. Pages are streamed in file order (no shuffling, no boilerplate
+count, which need every page in memory); --docs stops after that many pages.
 """
 
 from __future__ import annotations
@@ -94,6 +102,8 @@ def main() -> None:
     ap.add_argument("--docs", type=int, default=300)
     ap.add_argument("--per-doc", type=int, default=30)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--train", nargs="+", type=Path, help="training mode: these page files")
+    ap.add_argument("--context-chars", type=int, default=0, help="keep the last N characters of a context (0: all)")
     args = ap.parse_args()
 
     from bopogram.context import segment
@@ -108,9 +118,12 @@ def main() -> None:
     def typable(clause: str) -> bool:
         return 2 <= len(clause) <= 20 and all(c in lexicon for c in clause)
 
-    index = seen_text()
+    index = {} if args.train else seen_text()
     print(f"{sum(len(v) for v in index.values())} seen strings", file=sys.stderr)
-    for path in (ROOT / "eval/devset/moztw_dev.tsv", ROOT / "eval/testset/testset.tsv"):
+    held = [ROOT / "eval/devset/moztw_dev.tsv", ROOT / "eval/testset/testset.tsv"]
+    if args.train:
+        held += [DATA / "eval_context/context_dev.tsv", ROOT / "eval/testset/context_testset.tsv"]
+    for path in held:
         with open(path, encoding="utf-8") as f:
             for row in csv.DictReader(f, delimiter="\t"):
                 t = row["text"]
@@ -118,19 +131,54 @@ def main() -> None:
                     index.setdefault(t[:KEY], set()).add(t)
     frequent = set(json.loads((DATA / "corpus_conv/plan.json").read_text(encoding="utf-8"))["frequent"])
 
+    def page_lines():
+        for source in args.train or [SOURCE]:
+            with gzip.open(source, "rt", encoding="utf-8") as f:
+                yield from f
+
+    def rows(sents, page: int, keep) -> list[str]:
+        done, k, out = "", 0, []
+        for s in sents:
+            for a, piece in clauses(s):
+                if k < args.per_doc and typable(piece) and keep(piece):
+                    k += 1
+                    ctx = (done + s[:a]).replace("\t", " ")
+                    if args.context_chars:
+                        ctx = ctx[-args.context_chars:]
+                    rid = f"P{page:05d}-{k:02d}" if args.train else f"D{page:03d}-{k:02d}"
+                    out.append(f"{rid}\tcontext\t{ctx}\t{piece}\t")
+            done += s + "。"
+        return out
+
     pages = []
-    with gzip.open(SOURCE, "rt", encoding="utf-8") as f:
-        for line in f:
-            d = json.loads(line)
-            if d.get("cn_density", 0) > 0 or d.get("cn_weak", 0) > 0:
-                continue
-            sents = [s for s in d["sents"] if s not in frequent]
-            cs = [c for s in sents for _, c in clauses(s) if typable(c)]
-            if len(cs) < 8 or sum(any(ch in PERSONAL for ch in c) for c in cs) < 3:
-                continue
-            if any(contains_any(s, index) for s in sents) or wordy(cs) < MIN_WORDY:
-                continue
-            pages.append((d["id"], sents))
+    out = None
+    if args.train:  # streamed: the pages of several files do not fit in memory
+        out = open(args.out, "w", encoding="utf-8", newline="")
+        out.write("id\tcategory\tcontext\ttext\tnote\n")
+    n_pages = n_rows = 0
+    for line in page_lines():
+        d = json.loads(line)
+        if d.get("cn_density", 0) > 0 or d.get("cn_weak", 0) > 0:
+            continue
+        sents = [s for s in d["sents"] if s not in frequent]
+        cs = [c for s in sents for _, c in clauses(s) if typable(c)]
+        if len(cs) < 8 or sum(any(ch in PERSONAL for ch in c) for c in cs) < 3:
+            continue
+        if any(contains_any(s, index) for s in sents) or wordy(cs) < MIN_WORDY:
+            continue
+        if out is not None:
+            n_pages += 1
+            for r in rows(sents, n_pages, lambda piece: True):
+                out.write(r + d["id"] + "\n")
+                n_rows += 1
+            if n_pages >= args.docs:
+                break
+            continue
+        pages.append((d["id"], sents))
+    if out is not None:
+        out.close()
+        print(f"{n_rows} rows from {n_pages} pages -> {args.out}", file=sys.stderr)
+        return
     print(f"{len(pages)} usable pages", file=sys.stderr)
     seen_in: dict[str, int] = {}
     for _, sents in pages:
@@ -138,19 +186,12 @@ def main() -> None:
             seen_in[c] = seen_in.get(c, 0) + 1
 
     random.Random(args.seed).shuffle(pages)
-    n_rows = 0
     with open(args.out, "w", encoding="utf-8", newline="") as out:
         out.write("id\tcategory\tcontext\ttext\tnote\n")
         for p, (page_id, sents) in enumerate(pages[: args.docs], 1):
-            done, k = "", 0
-            for s in sents:
-                for a, piece in clauses(s):
-                    if k < args.per_doc and typable(piece) and seen_in.get(piece, 0) < BOILERPLATE:
-                        k += 1
-                        ctx = (done + s[:a]).replace("\t", " ")
-                        out.write(f"D{p:03d}-{k:02d}\tcontext\t{ctx}\t{piece}\t{page_id}\n")
-                        n_rows += 1
-                done += s + "。"
+            for r in rows(sents, p, lambda piece: seen_in.get(piece, 0) < BOILERPLATE):
+                out.write(r + page_id + "\n")
+                n_rows += 1
     print(f"{n_rows} rows from {min(args.docs, len(pages))} pages -> {args.out}", file=sys.stderr)
 
 

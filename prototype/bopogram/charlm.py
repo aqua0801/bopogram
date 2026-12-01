@@ -41,10 +41,11 @@ def encode(text: str, cid: dict[str, int]) -> list[int]:
     return out
 
 
-def sequence(context: str, text: str, cid: dict[str, int], bos: int, eos: bool, max_len: int) -> tuple[list[int], int]:
+def sequence(context: str, text: str, cid: dict[str, int], bos: int, eos: bool, max_len: int,
+             max_context: int = MAX_CONTEXT) -> tuple[list[int], int]:
     """The ids scored for `text` after `context`, and the first scored output position:
     the sum of ln P(seq[i + 1] | seq[..i]) from that position on is the text's score."""
-    prefix = [bos] + encode(context[-MAX_CONTEXT:], cid)
+    prefix = [bos] + encode(context[-max_context:], cid)
     body = encode(text, cid) + ([bos] if eos else [])
     seq = (prefix + body)[-max_len:]
     return seq, max(0, len(seq) - len(body) - 1)
@@ -61,7 +62,10 @@ class CharLMScorer:
     def __init__(self, model_path: str | Path, threads: int = 2):
         model_path = Path(model_path)
         meta = json.loads(table_path(model_path).read_text(encoding="utf-8"))
-        self.rerank: dict = meta.get("rerank", {})  # this model's tuned weight and top
+        self.rerank: dict = meta.get("rerank", {})  # this model's tuned weight, top and context
+        # Characters of the text before the cursor the model reads: what it was
+        # fine-tuned with ("context" in its table), else 40.
+        self.max_context: int = self.rerank.get("context", MAX_CONTEXT)
         self._session = self._native = None
         if model_path.suffix == ".bin":  # the engine's own format: no ONNX Runtime
             from .charlm_native import NativeCharLM
@@ -89,12 +93,13 @@ class CharLMScorer:
 
     def score(self, context: str, texts: list[str]) -> list[float]:
         """ln P(text, and the end of the line after it | context) for each text."""
-        context = context[-MAX_CONTEXT:]
+        context = context[-self.max_context:]
         missing = [t for t in dict.fromkeys(texts) if (context, t) not in self._cache]
         if missing:
             seqs, firsts = [], []
             for t in missing:
-                seq, first = sequence(context, t, self._char_id, self._bos, self._eos, self._max_len)
+                seq, first = sequence(context, t, self._char_id, self._bos, self._eos, self._max_len,
+                                      self.max_context)
                 seqs.append(seq)
                 firsts.append(first)
             if self._native is not None:
