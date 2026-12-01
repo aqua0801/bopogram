@@ -32,6 +32,7 @@ pub mod pack;
 pub mod pool;
 pub mod server;
 pub mod session;
+pub mod session_cache;
 pub mod symbols;
 pub mod typing_log;
 pub mod user;

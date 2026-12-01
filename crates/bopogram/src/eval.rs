@@ -243,6 +243,15 @@ pub fn run(engine: &mut Engine, opts: &Options, out: &mut dyn io::Write) -> io::
             }
             return text;
         }
+        // The session cache holds what was committed before: here, the row's context
+        // (the page text before it, as if typed and corrected by the user).
+        if let Some(cache) = engine.session_cache.as_ref().filter(|_| system == System::Bopogram) {
+            let mut cache = cache.borrow_mut();
+            cache.clear();
+            if !context.is_empty() {
+                cache.add(context);
+            }
+        }
         let charlm = engine.charlm.clone();
         let decoder = match unigram_decoder.as_mut() {
             Some(d) => {

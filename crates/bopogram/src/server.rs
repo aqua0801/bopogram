@@ -112,6 +112,11 @@ fn handle(session: &mut Session, req: &Map<String, Value>) -> Result<Map<String,
         "escape" => session.escape(),
         "context" => session.set_context(&py_str(req.get("text"), "")),
         "learning" => session.learn = py_truthy(req.get("enabled"), true),
+        "clear_recent" => {
+            if let Some(cache) = &session.engine.session_cache {
+                cache.borrow_mut().clear();
+            }
+        }
         "style" => ok = session.set_style(&py_str(req.get("style"), "")),
         "state" => {}
         _ if OPS.contains(&op) => {

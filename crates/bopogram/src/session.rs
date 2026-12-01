@@ -132,7 +132,14 @@ impl Session {
     /// If the user's dictionary changed, decode the buffer again with it. Called
     /// before anything that changes or commits the buffer, so that a change
     /// shows on the next key and never moves the text under the user's eyes.
+    /// An idle session cache is emptied here too, only while the buffer is
+    /// empty for the same reason.
     fn sync(&mut self) {
+        if self.size() == 0 {
+            if let Some(cache) = &self.engine.session_cache {
+                cache.borrow_mut().expire();
+            }
+        }
         if self.decoder.refresh() {
             self.rescore();
         }
@@ -444,6 +451,13 @@ impl Session {
         });
     }
 
+    /// Add committed text to the session cache (if enabled and learning is on).
+    fn remember(&self, text: &str) {
+        if let Some(cache) = self.engine.session_cache.as_ref().filter(|_| self.learn) {
+            cache.borrow_mut().add(text);
+        }
+    }
+
     /// Commit the first words when the buffer is too long. Committed text is final.
     fn limit(&mut self) {
         if self.size() <= MAX_BUFFER {
@@ -460,6 +474,7 @@ impl Session {
         self.learn_items(count);
         self.record(count, true);
         let text: String = items[..count].iter().map(|t| t.0.as_str()).collect();
+        self.remember(&text);
         self.flushed.push_str(&text);
         self.context = last_chars(&(self.context.clone() + &text), MAX_CONTEXT);
         let state = self.context_state();
@@ -475,6 +490,7 @@ impl Session {
         if !text.is_empty() {
             self.learn_items(self.size());
             self.record(self.size(), false);
+            self.remember(&text);
         }
         self.context = last_chars(&(self.context.clone() + &text), MAX_CONTEXT);
         self.clear();

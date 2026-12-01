@@ -348,3 +348,19 @@ WSL 端的處理結果：ARPA 改為最短的精確 float32 文字，back-off �
   失敗時不留下 `models-new`。
 - `make_model_pack.py` 在 Windows 上產生的模型包曾因 `manifest.json` 寫成反斜線而被拒絕，已在 92c11de 修正；
   發布用的模型包由 `installer/release.ps1` 以修正後的版本產生，並經 `pack verify` 檢查。
+
+### 讀音先驗與字典更新（2026-11-30）
+
+- 讀音先驗權重 1.0、地／得的 ˙ㄉㄜ 不扣分（`prototype/docs/reading-prior.md`）：只換執行包的 `config.json` 與 `reading_prior.tsv`，
+  程式不變，對照答案五輪 0 差異。
+- 字典補上一般人的打法（`typing_variants.tsv`、`manual_readings.tsv`）：Rust `build-dict` 以新的 `dict_extra.tsv` 建出的
+  `dict.tsv`、`rejected.tsv`、`need_reading.tsv` 與 Python 版逐位元相同，`stats.json` 相同；對照答案五輪 0 差異。
+
+### 最近用詞（session cache，2026-12-01，`prototype/docs/session-cache.md`）
+
+- `session_cache.rs`：照原型實作。設定 `"session_cache": {"strength", "chars", "idle_minutes"}`，沒有、null 或空物件時關閉。
+  一個引擎一份（`Engine.session_cache`，`Rc<RefCell<…>>`），與使用者模型的加分合在解碼器的 `extra_score`。
+- 送出（`commit` 與組字區過長的自動送出）且 `learning` 開啟時記住；組字區為空的 `sync` 與記住新文字前做閒置檢查；
+  `clear_recent` 清空。只在記憶體中，不寫檔。`eval` 與原型相同：每句先清空，再放入該句的 `context`。
+- 閒置時鐘可替換，單元測試涵蓋公式、超過字數時移除最舊的詞、閒置清空。
+- 對照答案六輪（新增 `recent`，52 個請求）0 差異。

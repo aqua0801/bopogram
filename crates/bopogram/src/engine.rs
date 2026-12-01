@@ -24,6 +24,7 @@ use crate::context::context_state;
 use crate::decoder::{Decoder, ExtraScore, Style};
 use crate::lexicon::Lexicon;
 use crate::lm::MixtureLM;
+use crate::session_cache::SessionCache;
 use crate::typing_log::TypingLog;
 use crate::user::UserModel;
 use crate::userdict::UserDict;
@@ -134,10 +135,16 @@ pub fn load_rerank(named: &Path, models: Option<&Path>, weight: Option<f64>, top
     Ok(Some(Rerank { lm: RefCell::new(lm), weight, top }))
 }
 
-/// The user model's bonus as the decoder's extra score.
-fn extra_score(user: &Option<Rc<RefCell<UserModel>>>) -> Option<ExtraScore> {
-    let user = Rc::clone(user.as_ref()?);
-    Some(Rc::new(move |prev: Option<&str>, word: &str| user.borrow().bonus(prev, word)))
+/// The decoder's extra score: the user model's and the session cache's bonuses.
+fn extra_score(user: &Option<Rc<RefCell<UserModel>>>, cache: &Option<Rc<RefCell<SessionCache>>>) -> Option<ExtraScore> {
+    match (user.clone(), cache.clone()) {
+        (Some(user), Some(cache)) => {
+            Some(Rc::new(move |prev: Option<&str>, word: &str| user.borrow().bonus(prev, word) + cache.borrow().bonus(word)))
+        }
+        (Some(user), None) => Some(Rc::new(move |prev: Option<&str>, word: &str| user.borrow().bonus(prev, word))),
+        (None, Some(cache)) => Some(Rc::new(move |_: Option<&str>, word: &str| cache.borrow().bonus(word))),
+        (None, None) => None,
+    }
 }
 
 pub fn default_word_bias() -> HashMap<String, f64> {
@@ -229,6 +236,8 @@ pub struct Engine {
     word_bias: Rc<HashMap<String, f64>>,
     /// The character model, if the config names one.
     pub charlm: Option<Rc<Rerank>>,
+    /// Words of recently committed text (memory only), if the config enables it.
+    pub session_cache: Option<Rc<RefCell<SessionCache>>>,
 }
 
 impl Engine {
@@ -307,12 +316,13 @@ impl Engine {
         let (word_penalty, eos_weight) = (get_f64("word_penalty"), get_f64("eos_weight"));
         let word_bias = Rc::new(word_bias);
         let charlm = load_charlm(&cfg, base, model_dir)?.map(Rc::new);
+        let session_cache = SessionCache::from_config(&cfg, &lexicon, &lm).map(|c| Rc::new(RefCell::new(c)));
         let mut decoder = Decoder::new(
             Rc::clone(&lexicon),
             Rc::clone(&lm),
             beam,
             max_candidates,
-            extra_score(&user),
+            extra_score(&user, &session_cache),
             word_penalty,
             eos_weight,
             style,
@@ -335,6 +345,7 @@ impl Engine {
             style,
             word_bias,
             charlm,
+            session_cache,
         })
     }
 
@@ -385,7 +396,7 @@ impl Engine {
             Rc::clone(&self.lm),
             self.beam,
             self.max_candidates,
-            extra_score(&self.user),
+            extra_score(&self.user, &self.session_cache),
             self.word_penalty,
             self.eos_weight,
             self.style,
