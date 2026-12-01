@@ -82,15 +82,18 @@ if (-not (Test-Path (Join-Path $runtimeCopy "config.json"))) {
     Copy-Item $Runtime $runtimeCopy -Recurse
     Remove-Item (Join-Path $runtimeCopy "userdata") -Recurse -Force -ErrorAction SilentlyContinue
 }
-# Model files added to the bundle after the copy was made (the character model
-# in the engine's own format); nothing in the copy is overwritten.
+# Keep the copy in step with the bundle (config, dictionary, models): files
+# added or changed since are copied again. The sandbox's own userdata\ is kept.
 Get-ChildItem $Runtime -Recurse -File |
     Where-Object { $_.FullName -notmatch '\\userdata\\' } |
     ForEach-Object {
         $target = Join-Path $runtimeCopy $_.FullName.Substring($Runtime.TrimEnd('\').Length + 1)
-        if (-not (Test-Path $target)) {
+        $same = (Test-Path $target) -and (Get-Item $target).Length -eq $_.Length -and
+            (Get-FileHash $target).Hash -eq (Get-FileHash $_.FullName).Hash
+        if (-not $same) {
             New-Item -ItemType Directory -Force (Split-Path $target) | Out-Null
-            Copy-Item $_.FullName $target
+            Copy-Item $_.FullName $target -Force
+            Write-Output "runtime copy updated: $($_.Name)"
         }
     }
 
