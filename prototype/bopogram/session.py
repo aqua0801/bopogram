@@ -80,7 +80,11 @@ class Session:
     def _sync(self) -> None:
         """If the user's dictionary changed, decode the buffer again with it. Called
         before anything that changes or commits the buffer, so that a change shows on
-        the next key and never moves the text under the user's eyes."""
+        the next key and never moves the text under the user's eyes. An idle session
+        cache is emptied here too, only while the buffer is empty for the same reason."""
+        cache = getattr(self.engine, "session_cache", None)
+        if cache is not None and not self._size:
+            cache.expire()
         if self.decoder.refresh():
             self._rescore()
 
@@ -293,6 +297,12 @@ class Session:
         flush()
         user.save()
 
+    def _remember(self, text: str) -> None:
+        """Add committed text to the session cache (if enabled and learning is on)."""
+        cache = getattr(self.engine, "session_cache", None)
+        if cache is not None and self.learn:
+            cache.add(text)
+
     def _record(self, count: int, auto: bool) -> None:
         """Write the first `count` items to the typing log (if enabled and learning is on)."""
         log = getattr(self.engine, "typing_log", None)
@@ -325,6 +335,7 @@ class Session:
         self._learn(count)
         self._record(count, auto=True)
         text = "".join(t for t, _, _ in items[:count])
+        self._remember(text)
         self._flushed += text
         self.context = (self.context + text)[-MAX_CONTEXT:]
         self.decoder.drop_front(count, context_state(self.context, self.engine.lexicon, self.engine.lm))
@@ -338,6 +349,7 @@ class Session:
         if text:
             self._learn(self._size)
             self._record(self._size, auto=False)
+            self._remember(text)
         self.context = (self.context + text)[-MAX_CONTEXT:]
         self._clear()
         return text

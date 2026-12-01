@@ -143,6 +143,13 @@ def run_eval(args) -> int:
         return sum(max(s.get(ch, args.neural_floor), args.neural_floor) for s, ch in zip(scores, text))
 
     def convert(syllables: list[str], context: str, timings: list[float], row_id: str = "") -> str:
+        # The session cache holds what was committed before: here, the row's context
+        # (the page text before it, as if typed and corrected by the user).
+        cache = engine.session_cache
+        if cache is not None and args.system == "bopogram":
+            cache.clear()
+            if context:
+                cache.add(context)
         rec = neural.get(row_id)
         if rec is not None and args.system == "bopogram":
             if args.neural_mode == "alone":

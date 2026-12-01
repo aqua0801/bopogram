@@ -140,6 +140,22 @@ def run_learning() -> list[dict]:
     return r
 
 
+def run_recent() -> list[dict]:
+    """Session cache: a word committed recently wins; clear_recent and learning off.
+    The left context is emptied after each commit, so only the cache can make the
+    difference (程式 rather than 城市)."""
+    blank = {"op": "context", "text": ""}
+    typed = typing("ㄔㄥˊ ㄕˋ ㄏㄣˇ ㄋㄢˊ") + [{"op": "candidates"}, {"op": "commit"}, blank]
+    r: list[dict] = [{"op": "text", "text": "我最近在學寫程式"}, {"op": "commit"}, blank]
+    r += typed                                       # 程式很難
+    r += [{"op": "clear_recent"}] + typed            # 城市很難 (程式 forgotten; 城市很難 itself remembered)
+    r += [{"op": "clear_recent"}, {"op": "learning", "enabled": False},
+          {"op": "text", "text": "我最近在學寫程式"}, {"op": "commit"}, blank,
+          {"op": "learning", "enabled": True}]
+    r += typed                                       # 城市很難: text typed with learning off is not kept
+    return r
+
+
 USERDICT = "# set up for the golden run\n波波\tㄅㄛ ㄅㄛ\tuser\n"
 EXCLUDED = "質量\n"
 
@@ -199,7 +215,8 @@ def main() -> None:
             ("devset", run_sentences(dev, False), {}),
             ("editing", run_editing(), {}),
             ("userdict", run_userdict(), {"userdict": USERDICT, "excluded": EXCLUDED}),
-            ("learning", run_learning(), {})]
+            ("learning", run_learning(), {}),
+            ("recent", run_recent(), {})]
     # Checkpoint: each finished run is kept in parts/ and skipped when the command is
     # run again with the same config; the parts are joined at the end.
     parts = args.out_dir / "parts"

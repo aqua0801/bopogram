@@ -12,6 +12,7 @@ from .decoder import Decoder
 from .layouts import LAYOUTS
 from .lexicon import Lexicon
 from .lm import MixtureLM
+from .session_cache import SessionCache
 from .typing_log import TypingLog
 from .user import UserModel
 from .userdict import UserDict
@@ -47,7 +48,8 @@ class Engine:
      "user_dict": "userdata/userdict.tsv", "excluded_words": "userdata/excluded.tsv",
      "user_dict_bonus": 6.0,
      "neural": {"model": "neural/neural.int8.onnx", "weight": 0.3, "floor": -12.0, "threads": 2},
-     "charlm": {"model": "charlm/charlm.int8.onnx", "weight": 0.5, "top": 5, "threads": 2}}
+     "charlm": {"model": "charlm/charlm.int8.onnx", "weight": 0.5, "top": 5, "threads": 2},
+     "session_cache": {"strength": 0.1, "chars": 2000, "idle_minutes": 30}}
 
     "style" is "casual" (a lone neutral-tone ㄉㄜ is always 的) or "formal"
     (的 / 地 / 得 are chosen by the model); the default is "casual".
@@ -64,6 +66,8 @@ class Engine:
     added to the score of every user word.
     "charlm" re-ranks the decoder's `top` best results with the character language
     model (see charlm.py); absent or null means no re-ranking.
+    "session_cache" favours the words of recently committed text (in memory only,
+    see session_cache.py); absent or null turns it off.
     """
 
     def __init__(self, config: str | Path | None = None, use_user_model: bool = True):
@@ -105,6 +109,9 @@ class Engine:
         self.charlm_weight, self.charlm_top = 0.0, 5
         if cfg.get("charlm"):
             self.set_charlm(**{**cfg["charlm"], "model": (base / cfg["charlm"]["model"]).resolve()})
+        self.session_cache = None
+        if cfg.get("session_cache"):
+            self.session_cache = SessionCache(self.lexicon, self.lm, **cfg["session_cache"])
         self._decoder_args = dict(beam=cfg.get("beam", 16), max_candidates=cfg.get("max_candidates", 40),
                                   word_penalty=cfg.get("word_penalty", 0.0),
                                   eos_weight=cfg.get("eos_weight", 0.0),
@@ -169,10 +176,18 @@ class Engine:
 
     def new_decoder(self) -> Decoder:
         """A decoder with its own buffer, sharing this engine's dictionary and models."""
-        decoder = Decoder(self.lexicon, self.lm, extra_score=self.user.bonus if self.user else None,
-                          **self._decoder_args)
+        decoder = Decoder(self.lexicon, self.lm, extra_score=self._extra_score(), **self._decoder_args)
         decoder.merge = self.charlm is None
         return decoder
+
+    def _extra_score(self):
+        """The decoder's added score: the user model's and the session cache's bonuses."""
+        user, cache = self.user, self.session_cache
+        if user is not None and cache is not None:
+            return lambda prev, word: user.bonus(prev, word) + cache.bonus(prev, word)
+        if user is not None:
+            return user.bonus
+        return cache.bonus if cache is not None else None
 
     def start(self, context: str = "") -> None:
         """Begin a composition; `context` is the text before the cursor (never modified)."""

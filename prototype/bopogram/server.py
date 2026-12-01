@@ -22,8 +22,10 @@ Requests ({"op": ..., "sid": optional, "id": optional, ...}):
     commit                           finish the composition
     escape                           discard the syllable in progress, else the buffer
     context    {"text": "..."}       text before the cursor (while idle)
-    learning   {"enabled": false}    turn learning AND the typing log off (password
-                                     fields) or on
+    learning   {"enabled": false}    turn learning, the typing log AND the session
+                                     cache off (password fields) or on
+    clear_recent                     empty the session cache (recently committed
+                                     words, kept in memory only), for the whole engine
     style      {"style": "formal"}   "casual": lone neutral-tone ㄉㄜ is always 的;
                                      "formal": 的 / 地 / 得 chosen by the model
     state
@@ -86,6 +88,9 @@ def handle(session: Session, req: dict) -> dict:
         session.set_context(str(req.get("text", "")))
     elif op == "learning":
         session.learn = bool(req.get("enabled", True))
+    elif op == "clear_recent":
+        if session.engine.session_cache is not None:
+            session.engine.session_cache.clear()
     elif op == "style":
         res["ok"] = session.set_style(str(req.get("style", "")))
     elif op in dictops.OPS:

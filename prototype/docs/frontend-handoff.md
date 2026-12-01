@@ -123,7 +123,8 @@ Windows 端要寫的是 `crates/` 底下的前端。先讀完專案規則（本�
 | `commit` | | 回應的 `commit` 是整個組字區的文字，組字區清空 |
 | `escape` | | 丟棄未完成音節；沒有時丟棄整個組字區 |
 | `context` | `text` | 游標前的文字，只在組字區為空時有效 |
-| `learning` | `enabled` | 開關個人化學習 |
+| `learning` | `enabled` | 開關個人化學習（也包括打字紀錄與最近用詞） |
+| `clear_recent` | | 清空最近用詞（session cache，作用在整個引擎） |
 | `style` | `style`：`casual` 或 `formal` | 口語模式（預設）：輕聲「ㄉㄜ」一律先選「的」；正式模式：由模型判斷的／地／得。只影響送出請求的那個 `sid` |
 | `state` | | 只查詢狀態 |
 | `readings`、`dict_add`、`dict_remove`、`dict_exclude`、`dict_restore`、`dict_list`、`dict_reload` | 見 `crates/docs/userdict-handoff.md` | 使用者詞庫（作用在整個引擎）。失敗時另帶 `reason` |
@@ -192,6 +193,16 @@ Windows 端要寫的是 `crates/` 底下的前端。先讀完專案規則（本�
 `{"op":"learning","enabled":false}`：這個狀態下引擎既不學習也不記錄。
 
 防護措施（引擎端）：英文字母與數字一律以「＊」取代後才寫入；檔案上限 20MB；只寫本機檔案。
+
+## 最近用詞（session cache）
+
+執行包 `config.json` 有 `"session_cache"` 時，引擎記住最近送出的約 2,000 個字裡的詞，
+之後打字時偏好這些詞（例如前面打過「她」「程式」，後面的 ㄊㄚ、ㄔㄥˊ ㄕˋ 就偏向它們）。
+細節與評估：`prototype/docs/session-cache.md`。
+
+- **只在記憶體中**，不寫入任何檔案；引擎程序結束、閒置 30 分鐘沒有送出文字、或收到 `clear_recent` 時清空。
+- 密碼欄位：`{"op":"learning","enabled":false}` 期間送出的文字不會記住（與個人化學習相同）。
+- 前端要做的：在選單（語言列）提供「清除最近用詞」，送 `{"op":"clear_recent"}`。其餘不需要改動。
 
 審核與匯出（在 Windows 上執行，只需要 Python 內建模組）：
 
