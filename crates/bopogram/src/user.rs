@@ -84,6 +84,11 @@ impl UserModel {
     }
 
     /// Added log score for choosing `word` after `prev`.
+    /// The user has picked `word` by hand (it is among the learned unigrams).
+    pub fn has_word(&self, word: &str) -> bool {
+        self.unigrams.contains_key(word)
+    }
+
     pub fn bonus(&self, prev: Option<&str>, word: &str) -> f64 {
         let b = match prev {
             Some(p) if !p.is_empty() => self.bigrams.get(&format!("{p}\t{word}")).copied().unwrap_or(0),

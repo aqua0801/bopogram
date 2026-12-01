@@ -146,6 +146,11 @@ impl SessionCache {
         }
     }
 
+    /// `word` is among the remembered words.
+    pub fn contains(&self, word: &str) -> bool {
+        self.count.contains_key(word)
+    }
+
     /// Added log score for `word` (the previous word does not matter).
     pub fn bonus(&self, word: &str) -> f64 {
         match self.count.get(word) {

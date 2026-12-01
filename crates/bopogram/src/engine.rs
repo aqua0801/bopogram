@@ -21,7 +21,7 @@ use serde_json::Value;
 
 use crate::charlm::CharLM;
 use crate::context::context_state;
-use crate::decoder::{Decoder, ExtraScore, Style};
+use crate::decoder::{BiasExempt, Decoder, ExtraScore, Style};
 use crate::lexicon::Lexicon;
 use crate::lm::MixtureLM;
 use crate::session_cache::SessionCache;
@@ -38,7 +38,9 @@ pub struct Rerank {
 
 impl Rerank {
     /// Pick among the decoder's `top` best results (`Engine.rescore` in engine.py).
-    pub fn rescore(&self, decoder: &mut Decoder, context: &str) {
+    /// The session cache's bonus is counted once more here: the character
+    /// model barely uses earlier text and would otherwise undo it.
+    pub fn rescore(&self, decoder: &mut Decoder, context: &str, cache: Option<&RefCell<SessionCache>>) {
         if decoder.syllables.is_empty() {
             return;
         }
@@ -57,7 +59,13 @@ impl Rerank {
         if hyps.len() > 1 {
             let texts: Vec<String> = hyps.iter().map(|(words, _)| words.iter().map(|w| &**w).collect()).collect();
             let lm = self.lm.borrow_mut().score(context, &texts);
-            let total = |i: usize| hyps[i].1 + self.weight * lm[i];
+            let extra: Vec<f64> = match cache.map(RefCell::borrow) {
+                Some(cache) if !cache.is_empty() => {
+                    hyps.iter().map(|(words, _)| words.iter().fold(0.0, |sum, w| sum + cache.bonus(w))).collect()
+                }
+                _ => vec![0.0; hyps.len()],
+            };
+            let total = |i: usize| hyps[i].1 + self.weight * lm[i] + extra[i];
             let mut best = 0;
             for i in 1..hyps.len() {
                 if total(i) > total(best) {
@@ -149,8 +157,29 @@ fn extra_score(user: &Option<Rc<RefCell<UserModel>>>, cache: &Option<Rc<RefCell<
 
 pub fn default_word_bias() -> HashMap<String, f64> {
     // The models pick 她 / 它 where 他 is meant about as often as the reverse;
-    // a small handicap makes 他 the default (see engine.py).
-    [("她".to_owned(), -1.0), ("它".to_owned(), -1.0)].into_iter().collect()
+    // a small handicap makes 他 the default (see engine.py). 牠 is rare, and
+    // 他 -> 牠 is worse than a missed 牠: never chosen unless picked by hand.
+    [("她".to_owned(), -1.0), ("它".to_owned(), -1.0), ("牠".to_owned(), -10.0)].into_iter().collect()
+}
+
+/// Words whose bias a recent commit does not lift (a page about a cat still
+/// has people in it); only the user's own choice does.
+const CACHE_KEEPS_BIAS: [&str; 1] = ["牠"];
+
+/// `word_bias` is the choice without evidence. Evidence: the user picked the
+/// word by hand (user model), or committed it recently (session cache; not
+/// for CACHE_KEEPS_BIAS). See prototype/docs/session-cache.md.
+fn bias_exempt(user: &Option<Rc<RefCell<UserModel>>>, cache: &Option<Rc<RefCell<SessionCache>>>) -> Option<BiasExempt> {
+    if user.is_none() && cache.is_none() {
+        return None;
+    }
+    let (user, cache) = (user.clone(), cache.clone());
+    Some(Rc::new(move |word: &str| {
+        if user.as_ref().is_some_and(|u| u.borrow().has_word(word)) {
+            return true;
+        }
+        cache.as_ref().is_some_and(|c| c.borrow().contains(word)) && !CACHE_KEEPS_BIAS.contains(&word)
+    }))
 }
 
 /// The config file: explicit, else $BOPOGRAM_CONFIG, else ~/bopogram-data/models/config.json.
@@ -328,6 +357,7 @@ impl Engine {
             style,
             Rc::clone(&word_bias),
         );
+        decoder.bias_exempt = bias_exempt(&user, &session_cache);
         // Merging hypotheses with equal n-gram state leaves near-identical results in
         // nbest(); without merging the top few are real alternatives worth re-ranking.
         decoder.merge = charlm.is_none();
@@ -367,7 +397,7 @@ impl Engine {
     /// Refresh a decoder's model scores after its buffer changed (no-op without models).
     pub fn rescore(&self, decoder: &mut Decoder, context: &str) {
         if let Some(c) = &self.charlm {
-            c.rescore(decoder, context);
+            c.rescore(decoder, context, self.session_cache.as_deref());
         }
     }
 
@@ -402,6 +432,7 @@ impl Engine {
             self.style,
             Rc::clone(&self.word_bias),
         );
+        decoder.bias_exempt = bias_exempt(&self.user, &self.session_cache);
         decoder.merge = self.charlm.is_none();
         decoder
     }
@@ -418,7 +449,7 @@ impl Engine {
             self.decoder.push(s.clone());
         }
         if let Some(c) = self.charlm.clone() {
-            c.rescore(&mut self.decoder, context);
+            c.rescore(&mut self.decoder, context, self.session_cache.as_deref());
         }
         let top = self.charlm_top();
         let decoder = &self.decoder;

@@ -145,6 +145,9 @@ impl Merged {
 }
 
 pub type ExtraScore = Rc<dyn Fn(Option<&str>, &str) -> f64>;
+/// True when there is evidence for a word (picked by hand, or committed
+/// recently): its `word_bias`, a no-evidence default, is skipped.
+pub type BiasExempt = Rc<dyn Fn(&str) -> bool>;
 
 /// Sort best first; equal scores keep their order.
 fn sort_best_first<T>(items: &mut [T], score: impl Fn(&T) -> f64) {
@@ -160,6 +163,7 @@ pub struct Decoder {
     pub word_penalty: f64,
     pub eos_weight: f64,
     pub word_bias: Rc<HashMap<String, f64>>,
+    pub bias_exempt: Option<BiasExempt>,
     pub style: Style,
     /// False keeps hypotheses with different histories apart instead of
     /// merging those with the same model state (used with the re-ranker).
@@ -202,6 +206,7 @@ impl Decoder {
             word_penalty,
             eos_weight,
             word_bias,
+            bias_exempt: None,
             style,
             merge: true,
             choice: None,
@@ -433,7 +438,9 @@ impl Decoder {
                 if lexicon.user_bonus != 0.0 && lexicon.is_user(word, &key_strs) {
                     bonus += lexicon.user_bonus;
                 } else if let Some(b) = self.word_bias.get(&**word) {
-                    bonus += b;
+                    if !self.bias_exempt.as_ref().is_some_and(|exempt| exempt(word)) {
+                        bonus += b;
+                    }
                 }
                 // A literal is scored as the token class the model was trained with;
                 // a space does not touch the model.
