@@ -84,8 +84,8 @@ class Decoder:
         self.eos_weight = eos_weight      # weight of ln P(end of sentence) when ranking results
         # Fixed log-score added to particular words wherever they are used (see Engine).
         self.word_bias = word_bias or {}
-        # Optional callable(word) -> bool: True when there is evidence for the word (it
-        # was committed recently), and its word_bias, a no-evidence default, is skipped.
+        # Optional callable(word) -> bool: True when there is evidence for the word (picked
+        # by hand, or committed recently), and its word_bias, a no-evidence default, is skipped.
         self.bias_exempt = None
         # "casual": a lone neutral-tone ㄉㄜ is always 的 unless the user picks otherwise.
         # "formal": the language model chooses between 的 / 地 / 得.

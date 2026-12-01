@@ -59,7 +59,7 @@ def make_session(user=None):
     def new_decoder():
         return Decoder(lexicon, lm, extra_score=user.bonus if user else None)
 
-    return Session(SimpleNamespace(lexicon=lexicon, lm=lm, new_decoder=new_decoder, user=user))
+    return Session(SimpleNamespace(lexicon=lexicon, lm=lm, new_decoder=new_decoder, user=user, session_cache=None))
 
 
 def type_keys(session, keys):

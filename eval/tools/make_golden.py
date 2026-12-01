@@ -162,6 +162,14 @@ def run_recent() -> list[dict]:
             r += [{"op": "text", "text": clause}, {"op": "commit"}]
     r += [{"op": "text", "text": "妹妹說她想吃冰"}, {"op": "commit"}, blank]
     r += typing("ㄨㄛˇ ㄍㄣ ㄊㄚ ㄕㄨㄛ") + [{"op": "candidates"}, {"op": "commit"}]  # 我跟她說
+    # 牠 keeps its bias (-10) when committed recently; picked by hand, it loses it. The
+    # character model's re-ranking also counts the cache bonus (session-cache.md).
+    pet = typing("ㄊㄚ ㄏㄣˇ ㄎㄜˇ ㄞˋ") + [{"op": "candidates"}, {"op": "commit"}, blank]
+    r += [{"op": "clear_recent"}, {"op": "text", "text": "我家的貓叫小黑，牠很黏人"}, {"op": "commit"}, blank]
+    r += pet                                         # 他很可愛
+    r += typing("ㄊㄚ") + [{"op": "home"}, {"op": "candidates"}, {"op": "select", "index": 3},
+                          {"op": "commit"}, blank]   # 牠, picked by hand
+    r += pet                                         # 牠很可愛
     return r
 
 

@@ -22,7 +22,12 @@ USER_DICT_BONUS = 6.0
 # never get 她 right from the context (dev set 2026-11-21: 她 right 12 of 147 times,
 # 他 wrong 34 of 360). A small handicap makes 他 the default; it moves 他 to 343 of
 # 360 for 她 12 -> 5 and 它 6 -> 5 of 14. Overridden by "word_bias" in the config.
-WORD_BIAS = {"她": -1.0, "它": -1.0}
+# 牠 is rare in everyday writing, and 他 -> 牠 is a worse mistake than a missed 牠: it is
+# never chosen without the user having picked it by hand (session-cache.md).
+WORD_BIAS = {"她": -1.0, "它": -1.0, "牠": -10.0}
+# Words whose bias a recent commit does not lift (a page about a cat still has people
+# in it); only the user's own choice does.
+CACHE_KEEPS_BIAS = frozenset({"牠"})
 DEFAULT_CONFIG = Path.home() / "bopogram-data" / "models" / "config.json"
 
 
@@ -161,7 +166,13 @@ class Engine:
                 texts = ["".join(words) for words, _ in hyps]
                 lm = self.charlm.score(context, texts)
                 w = self.charlm_weight
-                pick = max(range(len(hyps)), key=lambda i: hyps[i][1] + w * lm[i])
+                # The character model barely uses the words of earlier text: without the
+                # recent words' bonus counted once more here it undoes them (n-gram 牠 /
+                # 她 picked from the page, re-ranked back to 他; session-cache.md).
+                cache = self.session_cache
+                extra = [sum(cache.bonus(None, x) for x in h[0]) if cache is not None and len(cache) else 0.0
+                         for h in hyps]
+                pick = max(range(len(hyps)), key=lambda i: hyps[i][1] + w * lm[i] + extra[i])
                 # Formal style: 的 / 地 / 得 stay as the n-gram model has them. The character
                 # model learned from blogs, which write 的 for all three; in casual style the
                 # three are shown as 的 anyway.
@@ -177,12 +188,23 @@ class Engine:
     def new_decoder(self) -> Decoder:
         """A decoder with its own buffer, sharing this engine's dictionary and models."""
         decoder = Decoder(self.lexicon, self.lm, extra_score=self._extra_score(), **self._decoder_args)
-        if self.session_cache is not None:
-            # word_bias (她 / 它 below 他) is the choice without evidence; a word committed
-            # recently is evidence, so its bias is skipped (session-cache.md).
-            decoder.bias_exempt = self.session_cache.__contains__
+        decoder.bias_exempt = self._bias_exempt()
         decoder.merge = self.charlm is None
         return decoder
+
+    def _bias_exempt(self):
+        """word_bias (她 / 它 below 他, no 牠) is the choice without evidence. Evidence: the
+        user picked the word by hand (user model), or committed it recently (session
+        cache; not for CACHE_KEEPS_BIAS). See session-cache.md."""
+        user, cache = self.user, self.session_cache
+        if user is None and cache is None:
+            return None
+
+        def exempt(word: str) -> bool:
+            if user is not None and word in user.unigrams:
+                return True
+            return cache is not None and word in cache and word not in CACHE_KEEPS_BIAS
+        return exempt
 
     def _extra_score(self):
         """The decoder's added score: the user model's and the session cache's bonuses."""

@@ -95,6 +95,48 @@ class SessionCacheTest(unittest.TestCase):
         self.assertEqual(len(cache), 0)
         self.assertIsNotNone(engine._extra_score())  # an empty cache is still the cache
 
+    def test_bias_of_ta_is_lifted_only_by_the_users_own_choice(self):
+        from bopogram.engine import Engine
+        from bopogram.user import UserModel
+        _, cache, _ = make()
+        engine = Engine.__new__(Engine)
+        engine.user, engine.session_cache = UserModel(), cache
+        cache.add("我")
+        cache.add("牠")
+        exempt = engine._bias_exempt()
+        self.assertTrue(exempt("我"))        # committed recently
+        self.assertFalse(exempt("牠"))       # 牠: a recent commit is not enough
+        engine.user.learn(["牠"], {0})       # picked by hand
+        self.assertTrue(exempt("牠"))
+
+    def test_reranker_counts_the_recent_words_once_more(self):
+        from bopogram.engine import Engine
+        s, cache, _ = make()
+
+        cache.add("加")
+        d = s.engine.new_decoder()
+        d.merge = False
+        d.reset(None)
+        d.push("ㄐㄧㄚ")
+        scores = {"".join(w): sc for w, sc in d.nbest(5)}
+        bonus = cache.bonus(None, "加")
+        lead = scores["加"] - scores["家"]  # n-gram score, bonus included
+        self.assertGreater(lead, 0.0)
+        margin = lead + bonus / 2           # beats the lead, not the lead plus the bonus
+
+        class FakeCharLM:
+            def score(self, context, texts):
+                return [margin if t == "家" else 0.0 for t in texts]
+
+        engine = Engine.__new__(Engine)
+        engine.neural, engine.charlm, engine.charlm_top, engine.charlm_weight = None, FakeCharLM(), 5, 1.0
+        engine.lexicon, engine.session_cache = s.engine.lexicon, cache
+        engine.rescore(d, "")
+        self.assertEqual("".join(d.choice), "加")
+        cache.bonus = lambda prev, word: 0.0  # without the second count, 家 would win
+        engine.rescore(d, "")
+        self.assertEqual("".join(d.choice), "家")
+
     def test_clear_recent(self):
         s, cache, _ = make()
         cache.add("加")

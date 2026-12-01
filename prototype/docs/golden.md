@@ -27,7 +27,7 @@ Rust 引擎實作同一份協定（`prototype/bopogram/server.py`、`frontend-ha
 | `editing` | 265 | 游標移動、刪除、選字、`cycle`、符號與替代符號、空白、兩種模式、變調、組字區過長自動送出、上文、多個 `sid`、錯誤請求 |
 | `userdict` | 123 | 使用者詞庫：查讀音、加詞（兩種形式）、刪除、排除（含跨詞）、恢復、各種錯誤原因、結束時的檔案內容 |
 | `learning` | 70 | 個人化學習：手動改選後送出、`learning` 關閉時不學、結束時的 `user.json` |
-| `recent` | 151 | 最近用詞（session cache）：記住後選字改變、`clear_recent`、`learning` 關閉時不記、最近打過的「她」不扣 word_bias（`session-cache.md`） |
+| `recent` | 191 | 最近用詞（session cache）：記住後選字改變、`clear_recent`、`learning` 關閉時不記、最近打過的「她」不扣 word_bias、「牠」要手動選過才不扣（`session-cache.md`） |
 
 ## 執行
 
