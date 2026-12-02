@@ -1,7 +1,8 @@
 """Score the re-ranker's candidates with a large language model (evaluation only).
 
-Usage (with the separate environment in ~/bopogram-data/tools/llm-judge):
-    .venv/bin/python eval/tools/llm_judge.py MODEL_DIR OUT_JSONL DUMP_JSONL... \
+Usage (with the separate environment in ~/bopogram-data/tools/llm-judge; set
+HF_HUB_OFFLINE=1, or transformers fetches compute kernels from the Hub at load time):
+    HF_HUB_OFFLINE=1 .venv/bin/python eval/tools/llm_judge.py MODEL_DIR OUT_JSONL DUMP_JSONL... \
         [--margin 4] [--top 5] [--context 300] [--bits 4]
 
 Reads dump_rerank.py output. For each sentence whose best two candidates (by
@@ -16,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 import torch
@@ -33,12 +35,28 @@ def unsure(row: dict, top: int, margin: float) -> bool:
 @torch.no_grad()
 def score(model, tok, texts: list[str]) -> list[float]:
     enc = tok(texts, return_tensors="pt", padding=True, add_special_tokens=True).to(model.device)
-    logits = model(**enc).logits.float()
-    logp = torch.log_softmax(logits[:, :-1], dim=-1)
+    logits = model(**enc).logits[:, :-1]
     target = enc.input_ids[:, 1:]
     mask = enc.attention_mask[:, 1:].float()
-    tok_lp = logp.gather(-1, target.unsqueeze(-1)).squeeze(-1) * mask
-    return tok_lp.sum(-1).tolist()
+    # One text at a time in float32: the whole batch's vocabulary-wide table filled the card,
+    # and Windows then lends the card host memory.
+    out = []
+    for i in range(len(texts)):
+        lp = -torch.nn.functional.cross_entropy(logits[i].float(), target[i], reduction="none")
+        out.append(float((lp * mask[i]).sum()))
+    del logits, enc
+    torch.cuda.empty_cache()
+    return out
+
+
+def drop_from_page_cache(directory: Path) -> None:
+    """Forget the weight files' cached pages: WSL keeps the page cache (15 GB here) as its own
+    memory in Windows' eyes and does not hand it back."""
+    for f in directory.iterdir():
+        if f.is_file():
+            fd = os.open(f, os.O_RDONLY)
+            os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+            os.close(fd)
 
 
 def main() -> None:
@@ -65,6 +83,7 @@ def main() -> None:
     model = AutoModelForCausalLM.from_pretrained(args.model, quantization_config=quant,
                                                  dtype=torch.bfloat16, device_map="cuda:0")
     model.eval()
+    drop_from_page_cache(args.model)
 
     done = set()
     if args.out.exists():
