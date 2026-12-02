@@ -18,6 +18,11 @@ language model (its scores stay on the same scale).
 --extra adds a second pool of examples (for instance make_confusion_data.py's
 output); each batch then draws --extra-share of its examples from it.
 
+--teacher W: examples carrying "teacher" scores (llm_teacher.py, a large model's
+ln P of each candidate) add W times the KL divergence from the teacher's
+softmax over the candidates to the character model's own (charlm scores alone,
+without the n-gram), so the small model learns to prefer what the large one does.
+
 RUN_DIR receives last.pt (with the optimizer, for resuming; written
 atomically), stepN.pt at every evaluation, and log.tsv. Validation reports how
 often the engine's choice is right with the current weights, next to the n-gram
@@ -138,6 +143,9 @@ def main() -> None:
     ap.add_argument("--drop-de", action="store_true",
                     help="leave out examples where a candidate differs from the right one only in 的/地/得: "
                          "blogs write 的 for all three, and the model should not learn that")
+    ap.add_argument("--teacher", type=float, default=0.0,
+                    help="weight of matching the \"teacher\" scores of examples that have them (llm_teacher.py)")
+    ap.add_argument("--teacher-temp", type=float, default=1.0, help="temperature of both sides of that match")
     args = ap.parse_args()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     global CONTEXT
@@ -199,6 +207,13 @@ def main() -> None:
             for ex, m in zip(batch, scores)]).mean()
         lm = lm_loss(model, batch, cid, bos, eos, max_len, device) if args.lm else torch.zeros((), device=device)
         loss = rank + args.lm * lm
+        # Teacher: match the large model's preference among the candidates (llm_teacher.py).
+        taught = [(torch.tensor(ex["teacher"], device=device), m) for ex, m in zip(batch, scores) if "teacher" in ex]
+        if taught and args.teacher:
+            T = args.teacher_temp
+            kl = torch.stack([F.kl_div(F.log_softmax(m / T, -1), F.log_softmax(t / T, -1), log_target=True,
+                                       reduction="sum") for t, m in taught]).mean()
+            loss = loss + args.teacher * kl
         opt.zero_grad(set_to_none=True)
         loss.backward()
         norm = float(torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0))

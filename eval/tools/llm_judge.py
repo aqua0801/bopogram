@@ -59,6 +59,24 @@ def drop_from_page_cache(directory: Path) -> None:
             os.close(fd)
 
 
+def load(path: Path, bits: int):
+    """The model (4 or 8 bit, or bf16) on the GPU, and its tokenizer padding on the right."""
+    tok = AutoTokenizer.from_pretrained(path)
+    tok.padding_side = "right"
+    if tok.pad_token is None:
+        tok.pad_token = tok.eos_token
+    quant = None
+    if bits == 4:
+        quant = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4",
+                                   bnb_4bit_compute_dtype=torch.bfloat16)
+    elif bits == 8:
+        quant = BitsAndBytesConfig(load_in_8bit=True)
+    model = AutoModelForCausalLM.from_pretrained(path, quantization_config=quant,
+                                                 dtype=torch.bfloat16, device_map="cuda:0")
+    model.eval()
+    return model, tok
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("model", type=Path)
@@ -70,19 +88,7 @@ def main() -> None:
     ap.add_argument("--bits", type=int, default=4, choices=[4, 8, 16])
     args = ap.parse_args()
 
-    tok = AutoTokenizer.from_pretrained(args.model)
-    tok.padding_side = "right"
-    if tok.pad_token is None:
-        tok.pad_token = tok.eos_token
-    quant = None
-    if args.bits == 4:
-        quant = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4",
-                                   bnb_4bit_compute_dtype=torch.bfloat16)
-    elif args.bits == 8:
-        quant = BitsAndBytesConfig(load_in_8bit=True)
-    model = AutoModelForCausalLM.from_pretrained(args.model, quantization_config=quant,
-                                                 dtype=torch.bfloat16, device_map="cuda:0")
-    model.eval()
+    model, tok = load(args.model, args.bits)
     drop_from_page_cache(args.model)
 
     done = set()
