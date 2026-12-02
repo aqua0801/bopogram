@@ -4,7 +4,7 @@ Usage (from prototype/):
     uv run python ../eval/tools/dump_rerank.py CONFIG TESTSET READINGS OUT_JSONL \
         --charlm standard=PATH --charlm advanced=PATH [--top 5] [--limit N]
 
-For every sentence, decoded as the engine does before re-ranking (formal style,
+For every sentence, decoded as the engine does before re-ranking (formal style unless --style,
 no merging of equal model states), writes one line:
 
     {"id", "gold", "context",
@@ -40,6 +40,7 @@ def main() -> None:
     ap.add_argument("--top", type=int, default=5)
     ap.add_argument("--beam", type=int, help="decoder beam (default: the config's)")
     ap.add_argument("--limit", type=int)
+    ap.add_argument("--style", default="formal", choices=["formal", "casual"])
     args = ap.parse_args()
     engine = Engine(args.config, use_user_model=False)
     engine.typing_log = None
@@ -62,7 +63,7 @@ def main() -> None:
                 continue
             dec = engine.new_decoder()
             dec.merge = False
-            dec.style = "formal"
+            dec.style = args.style
             if args.beam:
                 dec.beam = args.beam
             dec.reset(context_state(ctx, engine.lexicon, engine.lm))
