@@ -8,7 +8,7 @@ For every sentence, decoded as the engine does before re-ranking (formal style u
 no merging of equal model states), writes one line:
 
     {"id", "gold", "context",
-     "hyps": [{"text", "ngram"}, ...],          # nbest(top), in the decoder's order
+     "hyps": [{"text", "ngram"[, "extra"]}, ...],  # nbest(top), in the decoder's order
      "charlm": {"standard": [...], ...}}        # ln P of each text under each model
 
 `ngram` is the decoder's path score (the engine adds weight x charlm to it and
@@ -41,6 +41,9 @@ def main() -> None:
     ap.add_argument("--beam", type=int, help="decoder beam (default: the config's)")
     ap.add_argument("--limit", type=int)
     ap.add_argument("--style", default="formal", choices=["formal", "casual"])
+    ap.add_argument("--cache", action="store_true",
+                    help="put each row's context in the session cache first, as the evaluation does; "
+                         "each hyp then also gets \"extra\", the bonus the re-ranker adds once more")
     args = ap.parse_args()
     engine = Engine(args.config, use_user_model=False)
     engine.typing_log = None
@@ -61,6 +64,11 @@ def main() -> None:
             syls, gold, ctx = readings[row["id"]], row["text"], row.get("context") or ""
             if len(syls) != len(gold):
                 continue
+            cache = engine.session_cache if args.cache else None
+            if cache is not None:
+                cache.clear()
+                if ctx:
+                    cache.add(ctx)
             dec = engine.new_decoder()
             dec.merge = False
             dec.style = args.style
@@ -70,6 +78,9 @@ def main() -> None:
             for s in syls:
                 dec.push(s)
             hyps = [{"text": "".join(w), "ngram": round(sc, 5)} for w, sc in dec.nbest(args.top)]
+            if cache is not None:
+                for h, (w, _) in zip(hyps, dec.nbest(args.top)):
+                    h["extra"] = round(sum(cache.bonus(None, x) for x in w), 5) if len(cache) else 0.0
             texts = [h["text"] for h in hyps]
             scores = {name: [round(v, 5) for v in m.score(ctx, texts)] for name, m in models.items()}
             out.write(json.dumps({"id": row["id"], "gold": gold, "context": ctx, "hyps": hyps, "charlm": scores},

@@ -28,7 +28,7 @@ WEIGHT = 0.5
 
 def unsure(row: dict, top: int, margin: float) -> bool:
     hyps, lm = row["hyps"], row["charlm"]["std"]
-    comb = sorted((hyps[i]["ngram"] + WEIGHT * lm[i] for i in range(min(top, len(hyps)))), reverse=True)
+    comb = sorted((hyps[i]["ngram"] + WEIGHT * lm[i] + hyps[i].get("extra", 0.0) for i in range(min(top, len(hyps)))), reverse=True)
     return len(comb) > 1 and comb[0] - comb[1] <= margin
 
 
