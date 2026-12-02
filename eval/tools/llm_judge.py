@@ -1,0 +1,91 @@
+"""Score the re-ranker's candidates with a large language model (evaluation only).
+
+Usage (with the separate environment in ~/bopogram-data/tools/llm-judge):
+    .venv/bin/python eval/tools/llm_judge.py MODEL_DIR OUT_JSONL DUMP_JSONL... \
+        [--margin 4] [--top 5] [--context 300] [--bits 4]
+
+Reads dump_rerank.py output. For each sentence whose best two candidates (by
+n-gram + 0.5 x charlm, as the engine ranks them) are within MARGIN of each other,
+writes {"id", "llm": [ln P(context + candidate) for the first TOP candidates]}.
+The context is the same for every candidate of a sentence, so the totals compare
+the candidates. Resumes when OUT_JSONL exists. Used only to measure how much an
+arbiter called on unsure sentences could gain; nothing from it is shipped or trained on.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+
+WEIGHT = 0.5
+
+
+def unsure(row: dict, top: int, margin: float) -> bool:
+    hyps, lm = row["hyps"], row["charlm"]["std"]
+    comb = sorted((hyps[i]["ngram"] + WEIGHT * lm[i] for i in range(min(top, len(hyps)))), reverse=True)
+    return len(comb) > 1 and comb[0] - comb[1] <= margin
+
+
+@torch.no_grad()
+def score(model, tok, texts: list[str]) -> list[float]:
+    enc = tok(texts, return_tensors="pt", padding=True, add_special_tokens=True).to(model.device)
+    logits = model(**enc).logits.float()
+    logp = torch.log_softmax(logits[:, :-1], dim=-1)
+    target = enc.input_ids[:, 1:]
+    mask = enc.attention_mask[:, 1:].float()
+    tok_lp = logp.gather(-1, target.unsqueeze(-1)).squeeze(-1) * mask
+    return tok_lp.sum(-1).tolist()
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("model", type=Path)
+    ap.add_argument("out", type=Path)
+    ap.add_argument("dumps", nargs="+", type=Path)
+    ap.add_argument("--margin", type=float, default=4.0)
+    ap.add_argument("--top", type=int, default=5)
+    ap.add_argument("--context", type=int, default=300, help="characters of earlier text")
+    ap.add_argument("--bits", type=int, default=4, choices=[4, 8, 16])
+    args = ap.parse_args()
+
+    tok = AutoTokenizer.from_pretrained(args.model)
+    tok.padding_side = "right"
+    if tok.pad_token is None:
+        tok.pad_token = tok.eos_token
+    quant = None
+    if args.bits == 4:
+        quant = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4",
+                                   bnb_4bit_compute_dtype=torch.bfloat16)
+    elif args.bits == 8:
+        quant = BitsAndBytesConfig(load_in_8bit=True)
+    model = AutoModelForCausalLM.from_pretrained(args.model, quantization_config=quant,
+                                                 dtype=torch.bfloat16, device_map="cuda:0")
+    model.eval()
+
+    done = set()
+    if args.out.exists():
+        done = {json.loads(line)["id"] for line in open(args.out, encoding="utf-8")}
+    n = 0
+    with open(args.out, "a", encoding="utf-8") as out:
+        for path in args.dumps:
+            for line in open(path, encoding="utf-8"):
+                row = json.loads(line)
+                if row["id"] in done or not unsure(row, args.top, args.margin):
+                    continue
+                ctx = (row.get("context") or "")[-args.context:]
+                texts = [ctx + h["text"] for h in row["hyps"][: args.top]]
+                out.write(json.dumps({"id": row["id"], "llm": [round(v, 4) for v in score(model, tok, texts)]},
+                                     ensure_ascii=False) + "\n")
+                n += 1
+                if n % 200 == 0:
+                    out.flush()
+                    print(n, flush=True)
+    print("done", n)
+
+
+if __name__ == "__main__":
+    main()

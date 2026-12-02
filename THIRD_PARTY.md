@@ -54,5 +54,13 @@ Rust 程式的全部相依套件（含間接相依）及其授權列在 `crates/
 | 教育部《重編國語辭典修訂本》《國語辭典簡編本》《成語典》（2026-09-29 版） | https://language.moe.gov.tw/001/Upload/Files/site_content/M0001/respub/index.html | CC BY-ND 3.0 臺灣 | 注音字典的詞條與讀音。repo 只含建置腳本，字典成品不進 git、不散布。發布時附上**未改動的原始壓縮檔**與三份「公眾授權使用說明」（使用說明要求完整保留），在使用者電腦上建置字典（`prototype/docs/release-spec.md`）。出處格式依使用說明：中華民國教育部（Ministry of Education, R.O.C.）。《重編國語辭典修訂本》（版本編號：2015_20260929）網址：http://dict.revised.moe.edu.tw/ ；簡編本 http://dict.concised.moe.edu.tw/ 、成語典 http://dict.idioms.moe.edu.tw/ 同格式 |
 | CNS11643 中文標準交換碼全字庫（屬性資料 `Properties.zip`、對照表 `MapingTables.zip`，版本 20261028） | https://data.gov.tw/dataset/5961 | 政府資料開放授權條款－第1版（須註明出處；資料集另提供 OFL-1.1 供擇一，本專案採前者） | 注音字典：補上教育部辭典沒有收錄的單字及其注音（來源標記 `cns`）。資料來源：數位發展部「全字庫」。只在本機建置時讀取，原始檔不進 repo |
 
+## 只用於評估的模型與工具（不隨輸入法散布、不做訓練資料）
+
+| 名稱 | 來源 | 授權 | 用途 |
+|---|---|---|---|
+| Breeze-7B-Base-v1_0（MediaTek Research，由 Mistral-7B-v0.1 繼續訓練） | https://huggingface.co/MediaTek-Research/Breeze-7B-Base-v1_0 | Apache-2.0 | 只用於評估：離線替 n-gram 的候選打分數，量出「低信心時交給大模型裁決」的上限（2026-12-02 經同意）。權重放在 `~/bopogram-data/models/`，不進 repo、不散布，輸出不拿來訓練 |
+| transformers、accelerate | https://github.com/huggingface/transformers 、 https://github.com/huggingface/accelerate | Apache-2.0 | 同上：載入並執行 Breeze（獨立的 Python 環境，`~/bopogram-data/tools/llm-judge`） |
+| bitsandbytes | https://github.com/bitsandbytes-foundation/bitsandbytes | MIT | 同上：4 位元量化，讓 7B 模型放得進 12 GB 顯示卡 |
+
 ## 待查證（尚未使用）
 
