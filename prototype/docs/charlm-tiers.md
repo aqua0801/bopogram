@@ -140,6 +140,13 @@ n-gram 候選的分析（`eval/tools/analyze_misses.py`，引擎重排時的解�
   **作為可選等級提供**。測試向量 `charlm_vectors_advanced.jsonl`。
 - 發布的等級：關閉、輕量（6 MB）、標準（15 MB，預設）、進階（31 MB）。極致級不訓練。
 
+### 進階級更新（2026-12-03）
+
+進階級換成多學「n-gram 沒把握的網頁難句」的版本（`runs/charlm_distill_adv0`，`llm-arbiter.md`），結構、大小、重排設定不變：
+口語開發集 93.04 → 93.13%、正式開發集 92.41 → 92.49%、有前文的開發集 88.00 → 88.37%、測試集 +1／+2 句、打字紀錄持平。
+舊版留在 `dist/charlm-tiers/charlm-advanced-20261126.*`；新的測試向量 `charlm_vectors_advanced.jsonl`（舊版加 `-20261126`）。
+檔案已放到 D: 的 `pending/charlm-advanced-20261203/`。
+
 ### 搜尋寬度與重排候選數（2026-11-27）
 
 開發集（正式，PyTorch 計算新標準級，權重 0.5；候選由 `dump_rerank.py --beam B --top 10` 產生，
