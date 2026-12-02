@@ -4,7 +4,7 @@
 `cargo deny check licenses`（`crates/deny.toml`）檢查全部都在允許清單內：MIT、Apache-2.0、
 Apache-2.0 WITH LLVM-exception、Unicode-3.0、Unlicense、BSD-3-Clause、Zlib。表示式中有 OR 的取其中允許的一項。
 
-共 117 個套件。
+共 129 個套件。`libsqlite3-sys` 內含 SQLite 的 C 原始碼（公眾領域），供設定程式的打字紀錄審核使用。
 
 | 套件 | 版本 | 授權 | 平台 | 來源 |
 |---|---|---|---|---|
@@ -27,6 +27,7 @@ Apache-2.0 WITH LLVM-exception、Unicode-3.0、Unlicense、BSD-3-Clause、Zlib�
 | bumpalo | 3.20.4 | MIT OR Apache-2.0 | Windows、Linux | https://github.com/fitzgen/bumpalo |
 | byteorder | 1.5.0 | Unlicense OR MIT | Windows、Linux | https://github.com/BurntSushi/byteorder |
 | calamine | 0.38.0 | MIT | Windows、Linux | https://github.com/tafia/calamine |
+| cc | 1.12.0 | MIT OR Apache-2.0 | Windows | https://github.com/rust-lang/cc-rs |
 | cfg-if | 1.0.5 | MIT OR Apache-2.0 | Windows、Linux | https://github.com/rust-lang/cfg-if |
 | codepage | 0.1.3 | Apache-2.0 OR MIT | Windows、Linux | https://github.com/hsivonen/codepage |
 | concurrent-queue | 2.5.0 | Apache-2.0 OR MIT | Linux | https://github.com/smol-rs/concurrent-queue |
@@ -47,19 +48,25 @@ Apache-2.0 WITH LLVM-exception、Unicode-3.0、Unlicense、BSD-3-Clause、Zlib�
 | errno | 0.3.15 | MIT OR Apache-2.0 | Linux | https://github.com/lambda-fairy/rust-errno |
 | event-listener | 5.4.2 | Apache-2.0 OR MIT | Linux | https://github.com/smol-rs/event-listener |
 | event-listener-strategy | 0.5.4 | Apache-2.0 OR MIT | Linux | https://github.com/smol-rs/event-listener-strategy |
+| fallible-iterator | 0.3.0 | MIT/Apache-2.0 | Windows | https://github.com/sfackler/rust-fallible-iterator |
+| fallible-streaming-iterator | 0.1.9 | MIT/Apache-2.0 | Windows | https://github.com/sfackler/fallible-streaming-iterator |
 | fast-float2 | 0.2.4 | MIT OR Apache-2.0 | Windows、Linux | https://github.com/Alexhuszagh/fast-float-rust |
 | fastrand | 2.5.0 | Apache-2.0 OR MIT | Linux | https://github.com/smol-rs/fastrand |
+| find-msvc-tools | 0.1.16 | MIT OR Apache-2.0 | Windows | https://github.com/rust-lang/cc-rs |
 | flate2 | 1.1.11 | MIT OR Apache-2.0 | Windows、Linux | https://github.com/rust-lang/flate2-rs |
+| foldhash | 0.2.0 | Zlib | Windows | https://github.com/orlp/foldhash |
 | futures-core | 0.3.34 | MIT OR Apache-2.0 | Linux | https://github.com/rust-lang/futures-rs |
 | futures-io | 0.3.34 | MIT OR Apache-2.0 | Linux | https://github.com/rust-lang/futures-rs |
 | futures-lite | 2.6.1 | Apache-2.0 OR MIT | Linux | https://github.com/smol-rs/futures-lite |
 | getrandom | 0.4.3 | MIT OR Apache-2.0 | Windows、Linux | https://github.com/rust-random/getrandom |
 | hashbrown | 0.17.2 | MIT OR Apache-2.0 | Windows、Linux | https://github.com/rust-lang/hashbrown |
+| hashlink | 0.12.2 | MIT OR Apache-2.0 | Windows | https://github.com/djc/hashlink |
 | hex | 0.4.3 | MIT OR Apache-2.0 | Linux | https://github.com/KokaKiwi/rust-hex |
 | hybrid-array | 0.4.15 | MIT OR Apache-2.0 | Windows、Linux | https://github.com/RustCrypto/hybrid-array |
 | indexmap | 2.14.2 | Apache-2.0 OR MIT | Windows、Linux | https://github.com/indexmap-rs/indexmap |
 | itoa | 1.0.19 | MIT OR Apache-2.0 | Windows、Linux | https://github.com/dtolnay/itoa |
 | libc | 0.2.191 | MIT OR Apache-2.0 | Linux | https://github.com/rust-lang/libc |
+| libsqlite3-sys | 0.40.0 | MIT | Windows | https://github.com/rusqlite/rusqlite |
 | linux-raw-sys | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Linux | https://github.com/sunfishcode/linux-raw-sys |
 | log | 0.4.35 | MIT OR Apache-2.0 | Windows、Linux | https://github.com/rust-lang/log |
 | memchr | 2.8.3 | Unlicense OR MIT | Windows、Linux | https://github.com/BurntSushi/memchr |
@@ -69,11 +76,13 @@ Apache-2.0 WITH LLVM-exception、Unicode-3.0、Unlicense、BSD-3-Clause、Zlib�
 | parking | 2.2.1 | Apache-2.0 OR MIT | Linux | https://github.com/smol-rs/parking |
 | pin-project-lite | 0.2.18 | Apache-2.0 OR MIT | Linux | https://github.com/taiki-e/pin-project-lite |
 | piper | 0.2.5 | MIT OR Apache-2.0 | Linux | https://github.com/smol-rs/piper |
+| pkg-config | 0.3.34 | MIT OR Apache-2.0 | Windows | https://github.com/rust-lang/pkg-config-rs |
 | polling | 3.11.0 | Apache-2.0 OR MIT | Linux | https://github.com/smol-rs/polling |
 | proc-macro-crate | 3.5.0 | MIT OR Apache-2.0 | Linux | https://github.com/bkchr/proc-macro-crate |
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 | Windows、Linux | https://github.com/dtolnay/proc-macro2 |
 | quick-xml | 0.42.0 | MIT | Windows、Linux | https://github.com/tafia/quick-xml |
 | quote | 1.0.47 | MIT OR Apache-2.0 | Windows、Linux | https://github.com/dtolnay/quote |
+| rusqlite | 0.43.0 | MIT | Windows | https://github.com/rusqlite/rusqlite |
 | rustix | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Linux | https://github.com/bytecodealliance/rustix |
 | rustversion | 1.0.23 | MIT OR Apache-2.0 | Windows、Linux | https://github.com/dtolnay/rustversion |
 | scopeguard | 1.2.0 | MIT OR Apache-2.0 | Windows、Linux | https://github.com/bluss/scopeguard |
@@ -83,10 +92,12 @@ Apache-2.0 WITH LLVM-exception、Unicode-3.0、Unlicense、BSD-3-Clause、Zlib�
 | serde_json | 1.0.154 | MIT OR Apache-2.0 | Windows、Linux | https://github.com/serde-rs/json |
 | serde_repr | 0.1.21 | MIT OR Apache-2.0 | Linux | https://github.com/dtolnay/serde-repr |
 | sha2 | 0.11.2 | MIT OR Apache-2.0 | Windows、Linux | https://github.com/RustCrypto/hashes |
+| shlex | 2.0.1 | MIT OR Apache-2.0 | Windows | https://github.com/comex/rust-shlex |
 | signal-hook-registry | 1.4.8 | MIT OR Apache-2.0 | Linux | https://github.com/vorner/signal-hook |
 | simd-adler32 | 0.3.10 | MIT | Windows、Linux | https://github.com/mcountryman/simd-adler32 |
 | simdutf8 | 0.1.5 | MIT OR Apache-2.0 | Windows、Linux | https://github.com/rusticstuff/simdutf8 |
 | slab | 0.4.12 | MIT | Linux | https://github.com/tokio-rs/slab |
+| smallvec | 1.16.6 | MIT OR Apache-2.0 | Windows | https://github.com/smallvec/smallvec |
 | syn | 2.0.119 | MIT OR Apache-2.0 | Windows、Linux | https://github.com/dtolnay/syn |
 | syn | 3.0.10 | MIT OR Apache-2.0 | Windows、Linux | https://github.com/dtolnay/syn |
 | toml_datetime | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 | Linux | https://github.com/toml-rs/toml |
@@ -99,6 +110,7 @@ Apache-2.0 WITH LLVM-exception、Unicode-3.0、Unlicense、BSD-3-Clause、Zlib�
 | typenum | 1.20.1 | MIT OR Apache-2.0 | Windows、Linux | https://github.com/paholg/typenum |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | Windows、Linux | https://github.com/dtolnay/unicode-ident |
 | uuid | 1.29.3 | Apache-2.0 OR MIT | Linux | https://github.com/uuid-rs/uuid |
+| vcpkg | 0.2.15 | MIT/Apache-2.0 | Windows | https://github.com/mcgoo/vcpkg-rs |
 | windows | 0.62.2 | MIT OR Apache-2.0 | Windows、Linux | https://github.com/microsoft/windows-rs |
 | windows-collections | 0.3.2 | MIT OR Apache-2.0 | Windows、Linux | https://github.com/microsoft/windows-rs |
 | windows-core | 0.62.2 | MIT OR Apache-2.0 | Windows、Linux | https://github.com/microsoft/windows-rs |

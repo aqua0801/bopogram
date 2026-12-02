@@ -127,7 +127,13 @@ if ($RemovePersonalData) {
             }
             if (-not $relative) { continue }
             $path = if ([IO.Path]::IsPathRooted($relative)) { $relative } else { Join-Path $bundle $relative }
-            foreach ($candidate in $path, [IO.Path]::ChangeExtension($path, ".tmp")) {
+            $candidates = @($path, [IO.Path]::ChangeExtension($path, ".tmp"))
+            if ($name -eq "typing_log") {
+                # The review window's copy of the records, and its default export.
+                $folder = Split-Path -Parent $path
+                $candidates += (Join-Path $folder "typing_review.sqlite"), (Join-Path $folder "typing_export.jsonl")
+            }
+            foreach ($candidate in $candidates) {
                 if (Test-Path -LiteralPath $candidate) {
                     Remove-Item -LiteralPath $candidate -Force
                     Write-Output "Removed $candidate."

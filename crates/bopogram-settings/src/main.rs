@@ -18,6 +18,8 @@ mod engine;
 mod files;
 mod models;
 mod phrases;
+mod review;
+mod review_store;
 
 use std::ffi::c_void;
 use std::os::windows::process::CommandExt;
@@ -688,16 +690,11 @@ fn clear_personal(window: HWND, app: &App) {
 }
 
 fn open_review(window: HWND, app: &App) {
-    let (Some(python), Some(tool), Some(userdata)) =
-        (app.files.python_windowed(), app.files.review_tool.as_ref(), app.files.userdata())
-    else {
-        message(window, "找不到審核工具（review_log.py）或 Python。");
-        return;
-    };
-    let started =
-        Command::new(python).arg(tool).arg(userdata).creation_flags(CREATE_NO_WINDOW).spawn();
-    if let Err(err) = started {
-        message(window, &format!("無法開啟審核工具：{err}"));
+    match app.files.userdata() {
+        Some(folder) if folder.exists() => {
+            review::open(Some(window), &folder);
+        }
+        _ => message(window, "還沒有打字紀錄：開啟「打字紀錄」並開始打字後才會建立。"),
     }
 }
 
@@ -764,17 +761,50 @@ unsafe extern "system" fn window_proc(
     }
 }
 
+/// Messages until the last window closes. Tab, Enter and Escape work as in a
+/// dialog box, in whichever of our windows the message is for.
+fn run_messages(main: HWND) {
+    unsafe {
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            if review::key(&msg) {
+                continue;
+            }
+            let root = GetAncestor(msg.hwnd, GA_ROOT);
+            let dialog = if root.is_invalid() { main } else { root };
+            if !IsDialogMessageW(dialog, &msg).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+    }
+}
+
 fn main() {
     unsafe {
+        let controls =
+            INITCOMMONCONTROLSEX { dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32, dwICC: ICC_WIN95_CLASSES };
+        let _ = InitCommonControlsEx(&controls);
+        // `--review <userdata folder>`: only the review window.
+        let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+        if args.first().is_some_and(|a| a == "--review") {
+            let folder = args.get(1).map(std::path::PathBuf::from).or_else(|| Files::locate().userdata());
+            match folder {
+                Some(folder) if folder.is_dir() => {
+                    if review::open(None, &folder) {
+                        run_messages(HWND::default());
+                    }
+                }
+                _ => message(HWND::default(), "找不到打字紀錄的資料夾。用法：bopogram-settings.exe --review <資料夾>"),
+            }
+            return;
+        }
         // One window is enough: bring the open one to the front.
         if let Ok(open) = FindWindowW(CLASS_NAME, PCWSTR::null()) {
             let _ = SetForegroundWindow(open);
             return;
         }
         let Ok(instance) = GetModuleHandleW(None) else { return };
-        let controls =
-            INITCOMMONCONTROLSEX { dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32, dwICC: ICC_WIN95_CLASSES };
-        let _ = InitCommonControlsEx(&controls);
         RegisterClassW(&WNDCLASSW {
             lpfnWndProc: Some(window_proc),
             hInstance: instance.into(),
@@ -818,17 +848,7 @@ fn main() {
         let _ = ShowWindow(window, SW_SHOW);
         let _ = SetForegroundWindow(window);
 
-        let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            // Tab, Enter and Escape as in a dialog box, in whichever of our
-            // windows the message is for.
-            let root = GetAncestor(msg.hwnd, GA_ROOT);
-            let dialog = if root.is_invalid() { window } else { root };
-            if !IsDialogMessageW(dialog, &msg).as_bool() {
-                let _ = TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-        }
+        run_messages(window);
         SetWindowLongPtrW(window, GWLP_USERDATA, 0);
         drop(Box::from_raw(app));
     }

@@ -10,7 +10,7 @@
 - 已在 `crates\` 執行過 `cargo build --release` 與
   `cargo build --release -p bopogram-ime --target i686-pc-windows-msvc`（32 位元版）。
 - 執行包在 `D:\bopogram-data\bopogram-runtime`，Rust 引擎的模型檔在 `D:\bopogram-data\arpa`。
-  `prototype\.venv` 只在要用 Python 原型引擎或打字紀錄審核工具時才需要。
+  `prototype\.venv` 只在要用 Python 原型引擎時才需要。
 - 已在 Windows Sandbox 測過同一版（`crates\sandbox\prepare.ps1`）。
 
 ## 安裝
@@ -114,7 +114,7 @@ powershell -ExecutionPolicy Bypass -File D:\bopogram\crates\install\uninstall.ps
 6. 刪除 `%LOCALAPPDATA%\Bopogram\`：設定（`keys.json`、`style.txt` 等）、`host.log`（只記啟動與錯誤）、
    計時紀錄。加 `-KeepSettings` 可保留。
 7. 加 `-RemovePersonalData` 時，刪除引擎 `config.json` 指定的個人化資料（`user.json`）、打字紀錄
-   （`typing_log.jsonl`）與使用者詞庫（`userdict.tsv`、`excluded.tsv`）。預設保留。
+   （`typing_log.jsonl`，以及審核用的 `typing_review.sqlite`、`typing_export.jsonl`）與使用者詞庫（`userdict.tsv`、`excluded.tsv`）。預設保留。
 8. 最後檢查登錄中是否還有本輸入法的 CLSID，有就列出來。
 
 預設不刪的只有執行包（`D:\bopogram-data\bopogram-runtime\`，含個人化資料）與引擎程式（repo）。
@@ -160,7 +160,7 @@ powershell -ExecutionPolicy Bypass -File D:\bopogram\crates\install\uninstall.ps
 | 打字紀錄 | 執行包 `config.json` 的 `typing_log` | 套用時重新啟動引擎 |
 | 計時紀錄 | `%LOCALAPPDATA%\Bopogram\timing-until.txt`（到期時間） | 約 10 秒內；24 小時後自動關閉 |
 
-另有「審核打字紀錄…」（開啟 `review_log.py`）、「開啟資料夾」（`userdata\`）、「重新啟動引擎」。
+另有「審核紀錄…」（開啟審核視窗，見「回報問題」）、「開啟資料夾」（`userdata\`）、「重新啟動引擎」。
 關閉個人化學習或打字紀錄不會刪除已存的資料；要刪除個人化學習資料，按「清除個人化資料…」：
 會先停止引擎、刪除 `user_model` 指向的檔案（預設 `userdata\user.json`），再重新啟動引擎。打字紀錄與詞庫不受影響。
 
@@ -227,12 +227,15 @@ powershell -ExecutionPolicy Bypass -File D:\bopogram\crates\install\uninstall.ps
 
 ## 回報問題
 
-**選字錯誤**：不用另外記。打字紀錄會存下注音、引擎的首選與實際送出的文字；定期執行審核工具，
-核准的紀錄匯出後交給 WSL 那邊：
+**選字錯誤**：不用另外記。打字紀錄會存下注音、引擎的首選與實際送出的文字；定期在設定視窗按「審核紀錄…」
+逐筆審核（A 核准、C 核准但不含上文、R 拒絕、U 改回待審、← → 換筆），核准的紀錄匯出後交給 WSL 那邊。
+審核視窗也可以單獨開啟：
 
 ```
-python D:\bopogram\prototype\tools\review_log.py D:\bopogram-data\bopogram-runtime\userdata
+"C:\Program Files\Bopogram\bopogram-settings.exe" --review D:\bopogram-data\bopogram-runtime\userdata
 ```
+
+審核結果存在同一個資料夾的 `typing_review.sqlite`，與原型的 `prototype\tools\review_log.py` 共用，兩個工具可以交替使用。
 
 **前端問題**（打不出字、組字區或候選視窗顯示不對、按鍵行為不對、程式當掉），請提供：
 

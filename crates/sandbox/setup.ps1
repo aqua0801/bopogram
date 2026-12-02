@@ -66,10 +66,10 @@ try {
 
 # 3. The real install script, and shortcuts on the desktop to run it again
 #    (an update) and to run the uninstall script. Each writes its output to C:\out.
-$arguments = "-Models `"$models`" -Python `"$python`" -Config `"$config`" -ReviewTool `"C:\bopogram-prototype\tools\review_log.py`""
+$arguments = "-Models `"$models`" -Python `"$python`" -Config `"$config`""
 $installScript = "C:\stage\crates\install\install.ps1"
 try {
-    & $installScript -Models $models -Python $python -Config $config -ReviewTool "C:\bopogram-prototype\tools\review_log.py" *>&1 |
+    & $installScript -Models $models -Python $python -Config $config *>&1 |
         Tee-Object C:\out\install.log
     Log "install finished (output in install.log)"
 } catch {

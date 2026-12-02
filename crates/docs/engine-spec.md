@@ -31,7 +31,7 @@
 | `server.py`、`cli.py` | 協定迴圈、命令列 | 是 |
 | `neural.py` | 逐位置神經評分 | 否：目前執行包沒有啟用。之後啟用時再移植 |
 | `evaluate.py` | 評估 | 是（`eval` 命令，用來比對正確率與延遲） |
-| `prototype/tools/review_log.py` | 打字紀錄審核工具 | 待決定：留 Python（只有開發者使用），或之後另外移植 |
+| `prototype/tools/review_log.py` | 打字紀錄審核工具 | 是（2026-12-02）：設定程式的審核視窗（`bopogram-settings/src/review.rs`、`review_store.rs`），也可單獨執行 `bopogram-settings.exe --review <userdata>`。共用同一份 `typing_review.sqlite`（紀錄的雜湊與原型相同），匯出格式逐位元組相同 |
 
 ## 架構
 

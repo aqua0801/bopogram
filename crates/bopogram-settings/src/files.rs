@@ -125,11 +125,8 @@ fn now_secs() -> u64 {
 #[derive(Clone)]
 pub struct Files {
     pub host_exe: PathBuf,
-    /// The Python that runs the engine.
-    pub python: Option<PathBuf>,
     /// The engine's config.json.
     pub config: Option<PathBuf>,
-    pub review_tool: Option<PathBuf>,
     /// The style chosen by the user, shared with the input method.
     pub style: Option<PathBuf>,
 }
@@ -261,26 +258,12 @@ impl Files {
         let path = |name: &str| {
             host.get(name).and_then(Value::as_str).map(|v| PathBuf::from(bopogram_protocol::expand_env(v)))
         };
-        let python = path("python");
-        // <prototype>\.venv\Scripts\python.exe -> <prototype>\tools\review_log.py
-        let review_tool = path("review_tool")
-            .or_else(|| Some(python.as_ref()?.ancestors().nth(3)?.join("tools").join("review_log.py")))
-            .filter(|tool| tool.exists());
         Files {
             host_exe: folder.join("bopogram-host.exe"),
-            python,
             config: path("config"),
-            review_tool,
             style: std::env::var_os("LOCALAPPDATA")
                 .map(|local| PathBuf::from(local).join("Bopogram").join("style.txt")),
         }
-    }
-
-    /// `pythonw.exe` beside the engine's Python if there is one (no console window).
-    pub fn python_windowed(&self) -> Option<PathBuf> {
-        let python = self.python.as_ref()?;
-        let windowed = python.with_file_name("pythonw.exe");
-        Some(if windowed.exists() { windowed } else { python.clone() })
     }
 
     pub fn userdata(&self) -> Option<PathBuf> {
@@ -476,9 +459,7 @@ mod tests {
     fn files(folder: &Path) -> Files {
         Files {
             host_exe: folder.join("bopogram-host.exe"),
-            python: None,
             config: Some(folder.join("config.json")),
-            review_tool: None,
             style: Some(folder.join("local").join("style.txt")),
         }
     }

@@ -41,8 +41,6 @@ param(
     # Must be a folder only administrators can write to: the DLL is loaded
     # into every application, elevated ones included.
     [string]$Install = (Join-Path $env:ProgramFiles "Bopogram"),
-    # The typing log review tool opened by the settings window.
-    [string]$ReviewTool = (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) "prototype\tools\review_log.py"),
     # Debugging only: the engine writes every request and response (so,
     # everything typed) to this file. Install again without it to turn it off.
     [string]$Trace = "",
@@ -99,7 +97,7 @@ foreach ($pair in $pairs) {
     }
     Copy-Item $file $target
 }
-$hostConfig = @{ engine = $Engine; python = $Python; config = $Config; review_tool = $ReviewTool; models = $Models }
+$hostConfig = @{ engine = $Engine; python = $Python; config = $Config; models = $Models }
 if ($Trace) { $hostConfig.trace = $Trace }
 [IO.File]::WriteAllText((Join-Path $Install "bopogram-host.json"), ($hostConfig | ConvertTo-Json))
 Write-Output "Files installed in $Install (engine: $Engine)."
