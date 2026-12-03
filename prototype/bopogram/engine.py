@@ -54,7 +54,9 @@ class Engine:
      "user_dict_bonus": 6.0,
      "neural": {"model": "neural/neural.int8.onnx", "weight": 0.3, "floor": -12.0, "threads": 2},
      "charlm": {"model": "charlm/charlm.int8.onnx", "weight": 0.5, "top": 5, "threads": 2},
-     "session_cache": {"strength": 0.1, "chars": 2000, "idle_minutes": 30}}
+     "session_cache": {"strength": 0.1, "chars": 2000, "idle_minutes": 30},
+     "arbiter": {"model": "arbiter/arbiter.bin", "short_context": 20,
+                 "short": {"margin": 1.5, "weight": 0.25}, "long": {"margin": 4.0, "weight": 1.0}}}
 
     "style" is "casual" (a lone neutral-tone ㄉㄜ is always 的) or "formal"
     (的 / 地 / 得 are chosen by the model); the default is "casual".
@@ -73,6 +75,10 @@ class Engine:
     model (see charlm.py); absent or null means no re-ranking.
     "session_cache" favours the words of recently committed text (in memory only,
     see session_cache.py); absent or null turns it off.
+    "arbiter" (needs "charlm") re-decides the re-ranked choice with a small general
+    language model when the best two are within "margin" of each other (arbiter.py,
+    prototype/docs/llm-arbiter.md); contexts shorter than "short_context" characters use
+    the "short" settings. Absent or null turns it off.
     """
 
     def __init__(self, config: str | Path | None = None, use_user_model: bool = True):
@@ -114,6 +120,9 @@ class Engine:
         self.charlm_weight, self.charlm_top = 0.0, 5
         if cfg.get("charlm"):
             self.set_charlm(**{**cfg["charlm"], "model": (base / cfg["charlm"]["model"]).resolve()})
+        self.arbiter = None
+        if cfg.get("arbiter"):
+            self.set_arbiter(**{**cfg["arbiter"], "model": (base / cfg["arbiter"]["model"]).resolve()})
         self.session_cache = None
         if cfg.get("session_cache"):
             self.session_cache = SessionCache(self.lexicon, self.lm, **cfg["session_cache"])
@@ -149,6 +158,27 @@ class Engine:
         if hasattr(self, "decoder"):
             self.decoder.merge = False
 
+    def set_arbiter(self, model, short_context: int = 20, short: dict | None = None,
+                    long: dict | None = None) -> None:
+        from .arbiter import Arbiter
+
+        self.arbiter = Arbiter(model)
+        self.arbiter_short = short_context
+        self.arbiter_settings = (short or {"margin": 1.5, "weight": 0.25}, long or {"margin": 4.0, "weight": 1.0})
+
+    def arbitrate(self, context: str, texts: list[str], z: list[float]) -> int:
+        """The index of the result to show given the combined scores `z` of `texts` (the
+        re-ranker's choice unless the arbiter is on and the best two are close)."""
+        pick = max(range(len(z)), key=z.__getitem__)
+        if self.arbiter is None or len(z) < 2:
+            return pick
+        cfg = self.arbiter_settings[len(context) >= self.arbiter_short]
+        top = sorted(z, reverse=True)
+        if top[0] - top[1] > cfg["margin"]:
+            return pick
+        llm = self.arbiter.score(context, texts)
+        return max(range(len(z)), key=lambda i: z[i] + cfg["weight"] * llm[i])
+
     def rescore(self, decoder: Decoder, context: str) -> None:
         """Refresh a decoder's model scores after its buffer changed (no-op without models)."""
         if self.neural is not None:
@@ -172,7 +202,7 @@ class Engine:
                 cache = self.session_cache
                 extra = [sum(cache.bonus(None, x) for x in h[0]) if cache is not None and len(cache) else 0.0
                          for h in hyps]
-                pick = max(range(len(hyps)), key=lambda i: hyps[i][1] + w * lm[i] + extra[i])
+                pick = self.arbitrate(context, texts, [hyps[i][1] + w * lm[i] + extra[i] for i in range(len(hyps))])
                 # Formal style: 的 / 地 / 得 stay as the n-gram model has them. The character
                 # model learned from blogs, which write 的 for all three; in casual style the
                 # three are shown as 的 anyway.

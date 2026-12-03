@@ -19,10 +19,14 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 from pathlib import Path
 
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "prototype"))
+from bopogram.arbiter import context_window  # noqa: E402
 
 WEIGHT = 0.5
 
@@ -53,6 +57,26 @@ def score(model, tok, texts: list[str]) -> list[float]:
     return out
 
 
+@torch.no_grad()
+def score_split(model, tok, context: str, texts: list[str]) -> list[float]:
+    """As the engine scores (prototype/docs/arbiter-native.md): context and candidate tokenized
+    separately, so the context's state can be cached; only the candidate's tokens are summed."""
+    start = [tok.convert_tokens_to_ids(tok.start_text)] if getattr(tok, "start_text", "") else []
+    c = start + tok(context, add_special_tokens=not start).input_ids
+    seqs = [c + tok(t, add_special_tokens=False).input_ids for t in texts]
+    width = max(map(len, seqs))
+    ids = torch.tensor([q + [tok.pad_token_id] * (width - len(q)) for q in seqs], device=model.device)
+    mask = torch.tensor([[1] * len(q) + [0] * (width - len(q)) for q in seqs], device=model.device)
+    logits = model(input_ids=ids, attention_mask=mask).logits
+    out = []
+    for i, q in enumerate(seqs):
+        lp = torch.log_softmax(logits[i, len(c) - 1: len(q) - 1].float(), -1)
+        out.append(float(lp.gather(1, ids[i, len(c): len(q), None]).sum()))
+    del logits
+    torch.cuda.empty_cache()
+    return out
+
+
 def drop_from_page_cache(directory: Path) -> None:
     """Forget the weight files' cached pages: WSL keeps the page cache (15 GB here) as its own
     memory in Windows' eyes and does not hand it back."""
@@ -63,13 +87,16 @@ def drop_from_page_cache(directory: Path) -> None:
             os.close(fd)
 
 
-def own_int8(model) -> None:
-    """Simulate the engine's own 8-bit format (prototype/docs/charlm-native.md) on every linear
-    layer: weights rounded per output row (scale = max|row| / 127), inputs per token likewise."""
+def own_int8(model, group: int = 128) -> None:
+    """Simulate the arbiter's own 8-bit format (prototype/docs/arbiter-native.md) on every linear
+    layer: weights rounded per output row (scale = max|row| / 127), inputs per token in groups
+    of GROUP values, each group with its own scale (Qwen's few huge activations would otherwise
+    leave the rest of the vector with a handful of levels)."""
     def quant_input(_mod, args):
         x = args[0]
-        sx = x.abs().amax(-1, keepdim=True).clamp_min(1e-12) / 127
-        return ((x / sx).round().clamp(-127, 127) * sx,) + args[1:]
+        g = x.reshape(*x.shape[:-1], x.shape[-1] // group, group)
+        sx = g.abs().amax(-1, keepdim=True).clamp_min(1e-12) / 127
+        return ((g / sx).round().clamp(-127, 127) * sx).reshape(x.shape),
     with torch.no_grad():
         for mod in model.modules():
             if isinstance(mod, torch.nn.Linear):
@@ -112,6 +139,8 @@ def main() -> None:
     ap.add_argument("--margin", type=float, default=4.0)
     ap.add_argument("--top", type=int, default=5)
     ap.add_argument("--context", type=int, default=300, help="characters of earlier text")
+    ap.add_argument("--split", action="store_true",
+                    help="score only the candidate, tokenized apart from the context (as the engine does)")
     ap.add_argument("--bits", type=int, default=4, choices=[0, 4, 8, 16],
                     help="0: float32 with the engine's own int8 rounding")
     args = ap.parse_args()
@@ -129,9 +158,12 @@ def main() -> None:
                 row = json.loads(line)
                 if row["id"] in done or not unsure(row, args.top, args.margin):
                     continue
-                ctx = (row.get("context") or "")[-args.context:]
-                texts = [ctx + h["text"] for h in row["hyps"][: args.top]]
-                out.write(json.dumps({"id": row["id"], "llm": [round(v, 4) for v in score(model, tok, texts)]},
+                ctx = row.get("context") or ""
+                # --split mirrors the engine, which reads the context through context_window()
+                ctx = context_window(ctx) if args.split else ctx[-args.context:]
+                cands = [h["text"] for h in row["hyps"][: args.top]]
+                vals = score_split(model, tok, ctx, cands) if args.split else score(model, tok, [ctx + t for t in cands])
+                out.write(json.dumps({"id": row["id"], "llm": [round(v, 4) for v in vals]},
                                      ensure_ascii=False) + "\n")
                 n += 1
                 if n % 200 == 0:
