@@ -98,6 +98,8 @@ const ID_TIER: i32 = 191;
 const ID_PACK_UPDATE: i32 = 196;
 const ID_TIER_ADD: i32 = 197;
 const ID_ROLLBACK: i32 = 198;
+const ID_ARBITER: i32 = 199;
+const ID_ARBITER_ADD: i32 = 200;
 const STATUS_TIMER: usize = 1;
 
 // The hot key control (commctrl.h): a field that shows the key combination pressed in it.
@@ -129,6 +131,8 @@ struct App {
     saved: Settings,
     /// The charlm tier in use (installed from a model pack only).
     tier: Option<String>,
+    /// The arbiter is on (installed from its pack only).
+    arbiter: bool,
     /// A model pack is being prepared.
     busy: bool,
 }
@@ -394,7 +398,14 @@ fn build(window: HWND, app: &App) {
     b.button("加入等級…", ID_TIER_ADD, r + 132, 504, 110);
     b.tip(ID_TIER_ADD, "加入輕量或進階級的 charlm 等級包（.zip）。");
     b.button("回到上一版", ID_ROLLBACK, r + 250, 504, 108);
-    b.label("模型包需自行下載，輸入法不會連線。", -1, r + 14, 546, COLUMN - 28);
+    b.control(w!("BUTTON"), "裁決模型", WS_TABSTOP.0 | BS_AUTOCHECKBOX, ID_ARBITER, r + 14, 540, 110, 24);
+    b.tip(
+        ID_ARBITER,
+        "第一、二名很接近時，用較大的語言模型再決定一次：選字較準，但多用約 0.9 GB 記憶體。按「套用」後重新啟動引擎。",
+    );
+    b.button("加入裁決模型…", ID_ARBITER_ADD, r + 132, 538, 140);
+    b.tip(ID_ARBITER_ADD, "加入下載好的裁決模型包（.zip，約 0.6 GB）：檢查、自我測試通過後開啟。");
+    b.label("模型包需自行下載，輸入法不會連線。", -1, r + 14, 568, COLUMN - 28);
 
     b.button("確定", ID_OK, WIDTH - 12 - 80 * 3 - 16, BUTTONS_Y, 80);
     b.button("取消", ID_CANCEL, WIDTH - 12 - 80 * 2 - 8, BUTTONS_Y, 80);
@@ -554,24 +565,48 @@ fn apply(window: HWND, app: &mut App) -> bool {
     true
 }
 
-/// The tier chosen in the window, if it differs from the one in use: set it
-/// and restart the engine. False if it could not be set.
+/// The tier and the arbiter chosen in the window, where they differ from
+/// what is in use: set them and restart the engine (once). False if
+/// something could not be set.
 fn apply_tier(window: HWND, app: &mut App) -> bool {
     let Some(root) = app.files.pack_root() else { return true };
+    let mut changed = false;
     let chosen = (0..models::TIERS.len()).find(|&i| checked(window, ID_TIER + i as i32)).map(|i| models::TIERS[i]);
-    let Some(chosen) = chosen.filter(|c| app.tier.as_deref() != Some(*c)) else { return true };
-    match models::run(&root, &["tier", chosen]) {
-        Ok(_) => {
-            app.tier = Some(chosen.to_owned());
-            restart_engine(window, app);
-            true
-        }
-        Err(err) => {
-            message(window, &format!("無法切換 charlm 等級：{err}"));
-            show_models(window, app);
-            false
+    if let Some(chosen) = chosen.filter(|c| app.tier.as_deref() != Some(*c)) {
+        match models::run(&root, &["tier", chosen]) {
+            Ok(_) => {
+                app.tier = Some(chosen.to_owned());
+                changed = true;
+            }
+            Err(err) => {
+                message(window, &format!("無法切換 charlm 等級：{err}"));
+                show_models(window, app);
+                return false;
+            }
         }
     }
+    let arbiter = checked(window, ID_ARBITER);
+    if arbiter != app.arbiter && is_enabled(window, ID_ARBITER) {
+        match models::run(&root, &["arbiter", if arbiter { "on" } else { "off" }]) {
+            Ok(_) => {
+                app.arbiter = arbiter;
+                changed = true;
+            }
+            Err(err) => {
+                message(window, &format!("無法變更裁決模型：{err}"));
+                show_models(window, app);
+                return false;
+            }
+        }
+    }
+    if changed {
+        restart_engine(window, app);
+    }
+    true
+}
+
+fn is_enabled(window: HWND, id: i32) -> bool {
+    item(window, id).is_some_and(|control| unsafe { windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(control) }.as_bool())
 }
 
 fn enable(window: HWND, id: i32, on: bool) {
@@ -597,7 +632,7 @@ fn show_models(window: HWND, app: &mut App) {
     let info = match (&root, &status) {
         (None, _) => "使用執行包（開發用），不支援模型包。".to_owned(),
         (Some(_), None) => "讀不到模型狀態（bopogram.exe）。".to_owned(),
-        (Some(_), Some(s)) if app.busy => format!("正在準備模型包…（目前 {}）", s.current.as_deref().unwrap_or("無")),
+        (Some(_), Some(s)) if app.busy => format!("正在處理模型包…（目前 {}）", s.current.as_deref().unwrap_or("無")),
         (Some(_), Some(s)) => format!(
             "模型版本：{}{}",
             s.current.as_deref().unwrap_or("未安裝"),
@@ -615,6 +650,31 @@ fn show_models(window: HWND, app: &mut App) {
     enable(window, ID_PACK_UPDATE, usable);
     enable(window, ID_TIER_ADD, usable && status.as_ref().is_some_and(|s| s.current.is_some()));
     enable(window, ID_ROLLBACK, usable && status.as_ref().is_some_and(|s| s.previous.is_some()));
+    app.arbiter = status.as_ref().is_some_and(|s| s.arbiter_on);
+    enable(window, ID_ARBITER, usable && status.as_ref().is_some_and(|s| s.arbiter_installed));
+    set_checked(window, ID_ARBITER, app.arbiter);
+    enable(window, ID_ARBITER_ADD, usable && status.as_ref().is_some_and(|s| s.current.is_some()));
+}
+
+fn add_arbiter(window: HWND, app: &mut App) {
+    let Some(root) = app.files.pack_root() else { return };
+    let Some(zip) = models::choose_zip(window, "選擇裁決模型包") else { return };
+    app.busy = true;
+    show_models(window, app);
+    models::start_add_arbiter(window, root, zip);
+}
+
+fn arbiter_added(window: HWND, app: &mut App) {
+    app.busy = false;
+    match models::take_prepared() {
+        Some(Ok(_)) => {
+            restart_engine(window, app);
+            notice(window, "已加入裁決模型並開啟，引擎已重新啟動。");
+        }
+        Some(Err(err)) => message(window, &format!("沒有加入裁決模型：{err}")),
+        None => {}
+    }
+    show_models(window, app);
 }
 
 fn update_pack(window: HWND, app: &mut App) {
@@ -735,6 +795,7 @@ unsafe extern "system" fn window_proc(
                 ID_PACK_UPDATE => update_pack(window, app),
                 ID_TIER_ADD => add_tier(window, app),
                 ID_ROLLBACK => rollback(window, app),
+                ID_ARBITER_ADD => add_arbiter(window, app),
                 ID_REVIEW => open_review(window, app),
                 ID_FOLDER => open_folder(window, app),
                 ID_RESTART => restart_engine(window, app),
@@ -747,6 +808,10 @@ unsafe extern "system" fn window_proc(
         }
         (models::WM_PACK_DONE, Some(app)) => {
             pack_prepared(window, app);
+            LRESULT(0)
+        }
+        (models::WM_ARBITER_DONE, Some(app)) => {
+            arbiter_added(window, app);
             LRESULT(0)
         }
         (WM_TIMER, Some(app)) => {
@@ -837,7 +902,7 @@ fn main() {
 
         let files = Files::locate();
         let saved = files.load();
-        let app = Box::into_raw(Box::new(App { files, saved, tier: None, busy: false }));
+        let app = Box::into_raw(Box::new(App { files, saved, tier: None, arbiter: false, busy: false }));
         set_icon(window);
         build(window, &*app);
         show(window, &(*app).saved);

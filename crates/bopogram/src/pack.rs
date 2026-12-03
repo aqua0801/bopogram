@@ -8,12 +8,14 @@
 //!                      dict.tsv (built from the MOE tables in dict-source/)
 //!                      and engine.json, the engine's configuration
 //!   models-previous/   the pack before it, for going back
+//!   arbiter/           the optional arbiter (a `bopogram-arbiter` pack),
+//!                      apart from the model packs: they do not carry it
 //!   userdata/          the user's data, never touched by an update
 //!
 //! `engine.json` is the pack's `config.json` (kept unchanged, so that its
 //! checksum still holds) with the user's data in `../userdata/` and the
 //! user's choices carried over from the engine.json before: learning, the
-//! typing log, the user dictionary, the charlm tier.
+//! typing log, the user dictionary, the charlm tier, the arbiter.
 //!
 //! Installing is two steps. `prepare` checks the pack against its manifest,
 //! unpacks it into `models-new/`, builds the dictionary and runs the pack's
@@ -41,6 +43,10 @@ pub const ENGINE_CONFIG: &str = "engine.json";
 const MANIFEST: &str = "manifest.json";
 const MODELS_NAME: &str = "bopogram-models";
 const CHARLM_NAME: &str = "bopogram-charlm";
+const ARBITER_NAME: &str = "bopogram-arbiter";
+pub const ARBITER_DIR: &str = "arbiter";
+/// The files an arbiter pack may hold.
+const ARBITER_FILES: [&str; 5] = ["arbiter.bin", "arbiter-tokenizer.json", "arbiter.json", "LICENSE-arbiter", "NOTICE.txt"];
 /// The charlm tiers and their files; "standard" is the pack's own model.
 pub const TIERS: [&str; 4] = ["off", "lite", "standard", "advanced"];
 
@@ -169,7 +175,7 @@ pub struct Checked {
 pub fn check(zip_path: &Path) -> io::Result<Checked> {
     let mut archive = Archive::open(zip_path)?;
     let manifest = archive.manifest()?;
-    if manifest.name != MODELS_NAME && manifest.name != CHARLM_NAME {
+    if ![MODELS_NAME, CHARLM_NAME, ARBITER_NAME].contains(&manifest.name.as_str()) {
         return Err(bad(format!("not a Bopogram pack ({:?})", manifest.name)));
     }
     match satisfies(&manifest.engine, engine_version()) {
@@ -278,7 +284,7 @@ pub fn tier_of(engine: &Value) -> &'static str {
 }
 
 /// Keys of engine.json that hold the user's choices.
-const USER_KEYS: [&str; 4] = ["user_model", "typing_log", "user_dict", "excluded_words"];
+const USER_KEYS: [&str; 5] = ["user_model", "typing_log", "user_dict", "excluded_words", "arbiter"];
 
 /// engine.json for the pack in `pack`: its config with the user's data in
 /// `../userdata/`, the choices in `old` (the engine.json before) carried
@@ -364,8 +370,11 @@ fn current_engine(root: &Path) -> Option<Value> {
 /// write its engine.json and run its self-test. The engine keeps running.
 pub fn prepare(zip_path: &Path, root: &Path, progress: &mut dyn Write) -> io::Result<Prepared> {
     let mut checked = check(zip_path)?;
-    if checked.manifest.name != MODELS_NAME {
+    if checked.manifest.name == CHARLM_NAME {
         return Err(bad("this is a charlm tier pack: use `pack add-tier`"));
+    }
+    if checked.manifest.name == ARBITER_NAME {
+        return Err(bad("this is an arbiter pack: use `pack add-arbiter`"));
     }
     let new = root.join(NEW);
     if new.exists() {
@@ -465,6 +474,9 @@ pub fn rollback(root: &Path) -> io::Result<()> {
 /// chosen and the engine restarts.
 pub fn add_tier(zip_path: &Path, root: &Path, progress: &mut dyn Write) -> io::Result<String> {
     let mut checked = check(zip_path)?;
+    if checked.manifest.name == ARBITER_NAME {
+        return Err(bad("this is an arbiter pack: use `pack add-arbiter`"));
+    }
     if checked.manifest.name != CHARLM_NAME {
         return Err(bad("this is a model pack: use `pack prepare`"));
     }
@@ -490,6 +502,78 @@ pub fn add_tier(zip_path: &Path, root: &Path, progress: &mut dyn Write) -> io::R
     }
     fs::remove_dir_all(&staging)?;
     Ok(checked.manifest.version.clone())
+}
+
+/// Install an arbiter pack into ROOT/arbiter (replacing one there) and turn
+/// the arbiter on; the engine uses it once restarted. The model is loaded
+/// and scores a sentence first: a pack that cannot is not installed.
+pub fn add_arbiter(zip_path: &Path, root: &Path, progress: &mut dyn Write) -> io::Result<String> {
+    let mut checked = check(zip_path)?;
+    if checked.manifest.name != ARBITER_NAME {
+        return Err(bad("not an arbiter pack"));
+    }
+    if !root.join(CURRENT).join(ENGINE_CONFIG).is_file() {
+        return Err(bad("install a model pack first"));
+    }
+    for f in &checked.manifest.files {
+        if !ARBITER_FILES.contains(&f.path.as_str()) {
+            return Err(bad(format!("{}: not part of an arbiter pack", f.path)));
+        }
+    }
+    let staging = root.join("arbiter-new");
+    if staging.exists() {
+        fs::remove_dir_all(&staging)?;
+    }
+    let result = (|| {
+        unpack(&mut checked, &staging, progress)?;
+        fs::write(staging.join(MANIFEST), &checked.manifest.text)?;
+        arbiter_settings(&staging)?;
+        let _ = writeln!(progress, "self-test");
+        let mut arbiter = crate::arbiter::Arbiter::load(&staging.join("arbiter.bin"))?;
+        let scores = arbiter.score("今天天氣很好，", &["我們去公園".to_owned(), "我們去公員".to_owned()]).unwrap_or_default();
+        if scores.len() != 2 || !scores.iter().all(|s| s.is_finite()) || scores[0] <= scores[1] {
+            return Err(bad("arbiter self-test failed"));
+        }
+        let target = root.join(ARBITER_DIR);
+        if target.exists() {
+            fs::remove_dir_all(&target).map_err(|e| bad(format!("{e} (is the engine still running? stop it first)")))?;
+        }
+        fs::rename(&staging, &target)?;
+        set_arbiter(root, true)?;
+        Ok(checked.manifest.version.clone())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_dir_all(&staging);
+    }
+    result
+}
+
+/// The arbiter's settings tuned with its model (`arbiter.json` in its pack):
+/// the "arbiter" section of engine.json without "model".
+fn arbiter_settings(dir: &Path) -> io::Result<Value> {
+    let settings = read_json(&dir.join("arbiter.json"))?;
+    if !settings.is_object() {
+        return Err(bad("arbiter.json: not an object"));
+    }
+    Ok(settings)
+}
+
+/// Turn the installed arbiter on or off (takes effect when the engine restarts).
+pub fn set_arbiter(root: &Path, on: bool) -> io::Result<()> {
+    let path = root.join(CURRENT).join(ENGINE_CONFIG);
+    let mut engine = read_json(&path)?;
+    engine["arbiter"] = if on {
+        let dir = root.join(ARBITER_DIR);
+        if !dir.join("arbiter.bin").is_file() {
+            return Err(bad("the arbiter is not installed (add its pack first)"));
+        }
+        let mut section = arbiter_settings(&dir)?;
+        section["model"] = Value::String(format!("../{ARBITER_DIR}/arbiter.bin"));
+        section
+    } else {
+        Value::Null
+    };
+    write_json(&path, &engine)
 }
 
 /// Copy the user's data from an older install (the runtime bundle's
@@ -552,6 +636,11 @@ pub fn status(root: &Path) -> Value {
         "previous": version(PREVIOUS),
         "tier": engine.as_ref().map(tier_of),
         "tiers": tiers,
+        "arbiter": {
+            "installed": root.join(ARBITER_DIR).join("arbiter.bin").is_file(),
+            "on": engine.as_ref().is_some_and(|e| e.get("arbiter").is_some_and(Value::is_object)),
+            "version": version(ARBITER_DIR),
+        },
         "config": engine.as_ref().map(|_| current.join(ENGINE_CONFIG).to_string_lossy().into_owned()),
     })
 }
@@ -566,6 +655,21 @@ mod tests {
         assert_eq!(satisfies(">=0.2", "0.10.0"), Ok(true));
         assert_eq!(satisfies(">=0.3", "0.2.9"), Ok(false));
         assert!(satisfies("^0.2", "0.2.0").is_err());
+    }
+
+    /// A new model pack keeps the user's arbiter choice (the arbiter lives
+    /// apart from the model packs).
+    #[test]
+    fn arbiter_choice_carries_over() {
+        let dir = std::env::temp_dir().join(format!("bopogram-pack-arbiter-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("config.json"), r#"{"dict": "dict.tsv", "models": []}"#).unwrap();
+        let old = json!({"arbiter": {"model": "../arbiter/arbiter.bin", "short_context": 20}});
+        let (engine, _) = engine_config(&dir, Some(&old), "off").unwrap();
+        assert_eq!(engine["arbiter"], old["arbiter"]);
+        let (engine, _) = engine_config(&dir, None, "off").unwrap();
+        assert!(engine.get("arbiter").is_none());
+        fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

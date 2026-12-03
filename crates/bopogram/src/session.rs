@@ -22,7 +22,9 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
+use crate::arbiter::Key;
 use crate::context::context_state;
 use crate::decoder::{is_literal, literal, Decoder, Style, LITERAL};
 use crate::engine::Engine;
@@ -35,6 +37,19 @@ use crate::symbols::{alternatives, full_width};
 pub const MAX_CONTEXT: usize = 200;
 /// Items kept in the composition buffer before the front is committed.
 pub const MAX_BUFFER: usize = 30;
+/// How long committing waits for the arbiter's answer before it takes the
+/// re-ranker's choice (`prototype/docs/arbiter-native.md`).
+pub const ARBITER_COMMIT_WAIT: Duration = Duration::from_millis(150);
+
+/// What a re-ranking depended on: the arbiter's late answer applies only to
+/// the same composition.
+#[derive(PartialEq)]
+struct Shown {
+    syllables: Vec<String>,
+    pinned: Vec<((usize, usize), Word)>,
+    style: Style,
+    context: String,
+}
 
 /// One entry of the candidate list.
 #[derive(Clone, Debug, PartialEq)]
@@ -66,6 +81,9 @@ pub struct Session {
     pub cursor: usize,
     /// Text committed automatically since the last `take_flushed`.
     flushed: String,
+    /// The arbiter works in the background on this composition: its answer
+    /// is to come (see `settle`).
+    arbitrating: Option<(Shown, Key)>,
 }
 
 impl Session {
@@ -86,6 +104,7 @@ impl Session {
             fin: "",
             cursor: 0,
             flushed: String::new(),
+            arbitrating: None,
         };
         session.clear();
         session
@@ -116,6 +135,14 @@ impl Session {
         if self.size() == 0 && self.pending().is_empty() {
             self.clear();
         }
+        self.prepare_arbiter();
+    }
+
+    /// Let a background arbiter compute the context ahead.
+    fn prepare_arbiter(&self) {
+        if let Some(arbiter) = self.engine.arbiter.as_ref().filter(|a| a.background.get()) {
+            arbiter.worker.prepare(&self.context);
+        }
     }
 
     /// Bopomofo symbols of the syllable being typed.
@@ -123,10 +150,44 @@ impl Session {
         format!("{}{}{}", self.initial, self.medial, self.fin)
     }
 
+    fn shown(&self) -> Shown {
+        Shown {
+            syllables: self.decoder.syllables.clone(),
+            pinned: self.decoder.pinned.clone(),
+            style: self.decoder.style,
+            context: self.context.clone(),
+        }
+    }
+
     /// Model re-scoring after the buffer changed (the character model).
     fn rescore(&mut self) {
         let engine = Rc::clone(&self.engine);
-        engine.rescore(&mut self.decoder, &self.context);
+        self.arbitrating = engine.rescore(&mut self.decoder, &self.context).map(|key| (self.shown(), key));
+    }
+
+    /// The arbiter is still working on what the composition shows.
+    pub fn arbitrating(&self) -> bool {
+        self.arbitrating.is_some()
+    }
+
+    /// Take in the arbiter's background answer, waiting for it at most
+    /// `wait`: the composition is re-ranked again, now with it, giving what
+    /// the prototype shows at once. Dropped if the composition changed
+    /// meanwhile without a re-ranking (a pick).
+    pub fn settle(&mut self, wait: Duration) {
+        let Some((shown, key)) = self.arbitrating.take() else { return };
+        if shown != self.shown() {
+            return;
+        }
+        let Some(arbiter) = self.engine.arbiter.clone() else { return };
+        let answered = if wait.is_zero() { arbiter.worker.get(&key) } else { arbiter.worker.wait(&key, Some(wait)) };
+        if answered.is_some() {
+            self.rescore();
+        } else if !wait.is_zero() {
+            // Not in time: the re-ranker's choice stands.
+        } else {
+            self.arbitrating = Some((shown, key));
+        }
     }
 
     /// If the user's dictionary changed, decode the buffer again with it. Called
@@ -463,6 +524,7 @@ impl Session {
         if self.size() <= MAX_BUFFER {
             return;
         }
+        self.settle(ARBITER_COMMIT_WAIT);
         let items = self.decoder.best_items();
         let mut count = 0;
         while count < items.len() && self.size() - count > MAX_BUFFER && items[count].2 <= self.cursor {
@@ -486,6 +548,7 @@ impl Session {
     /// Finish the composition and return its text (a syllable in progress is dropped).
     pub fn commit(&mut self) -> String {
         self.sync();
+        self.settle(ARBITER_COMMIT_WAIT);
         let text = self.decoder.best_text();
         if !text.is_empty() {
             self.learn_items(self.size());
@@ -494,6 +557,9 @@ impl Session {
         }
         self.context = last_chars(&(self.context.clone() + &text), MAX_CONTEXT);
         self.clear();
+        if !text.is_empty() {
+            self.prepare_arbiter();
+        }
         text
     }
 

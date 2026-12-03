@@ -192,7 +192,7 @@ impl EngineObject {
         let (signals, waiting) = {
             let mut state = self.lock();
             let signals = f(&mut state);
-            let waiting = state.controller.waiting() && !state.flushing;
+            let waiting = state.controller.retry_after().is_some() && !state.flushing;
             if waiting {
                 state.flushing = true;
             }
@@ -205,17 +205,22 @@ impl EngineObject {
     }
 
     /// Keys typed while the engine loads are kept by the controller: send
-    /// them once it is ready, and show the result.
+    /// them once it is ready, and show the result. Also, while the engine's
+    /// arbiter decides the composition, ask for its answer and show it.
     fn start_flushing(&self) {
         let (state, conn, path) = (Arc::clone(&self.state), self.conn.clone(), self.path.clone());
         std::thread::spawn(move || loop {
-            std::thread::sleep(Duration::from_millis(100));
+            let after = {
+                let s = state.lock().unwrap_or_else(|e| e.into_inner());
+                s.controller.retry_after().unwrap_or(Duration::from_millis(100)).min(Duration::from_millis(100))
+            };
+            std::thread::sleep(after);
             let (signals, done) = {
                 let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
                 let commit = s.controller.flush();
                 let outcome = Outcome { commit, ..Outcome::default() };
                 let signals = s.update(Some(outcome), None);
-                let done = !s.controller.waiting();
+                let done = s.controller.retry_after().is_none();
                 if done {
                     s.flushing = false;
                 }

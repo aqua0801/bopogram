@@ -389,6 +389,12 @@ fn dachen_symbol(key: char) -> Option<char> {
 /// How long keys are kept for an engine that is starting, before the
 /// composition is given up (and shown text committed as it is).
 const STARTING_LIMIT: Duration = Duration::from_secs(20);
+/// How often kept keys are offered to a starting engine.
+const STARTING_RETRY: Duration = Duration::from_millis(250);
+/// How often the engine is asked whether its arbiter has decided, and for
+/// how long at most (it answers within a few hundred milliseconds).
+const ARBITER_POLL: Duration = Duration::from_millis(40);
+const ARBITER_LIMIT: Duration = Duration::from_secs(2);
 /// After giving up on a starting engine, how long "starting" counts as
 /// "unreachable", so that keys reach the application.
 const STARTING_COOLDOWN: Duration = Duration::from_secs(30);
@@ -450,6 +456,9 @@ pub struct Controller<E: Engine> {
     window_open: bool,
     /// The phrase menu, shown in the candidate window instead of candidates.
     menu: Option<Menu>,
+    /// The engine said its arbiter is still deciding the composition: since
+    /// when (asking again stops after `ARBITER_LIMIT`).
+    arbitrating: Option<Instant>,
 }
 
 impl<E: Engine> Controller<E> {
@@ -483,6 +492,7 @@ impl<E: Engine> Controller<E> {
             selected: 0,
             window_open: false,
             menu: None,
+            arbitrating: None,
         }
     }
 
@@ -567,6 +577,30 @@ impl<E: Engine> Controller<E> {
     /// again shortly.
     pub fn waiting(&self) -> bool {
         !self.queued.is_empty()
+    }
+
+    /// When to call `flush` again: soon while keys wait for a starting
+    /// engine, sooner while the engine's arbiter is deciding what the
+    /// composition shows (its answer may change the preedit). `None`: no need.
+    pub fn retry_after(&self) -> Option<Duration> {
+        if self.waiting() {
+            Some(STARTING_RETRY)
+        } else if self.polling() {
+            Some(ARBITER_POLL)
+        } else {
+            None
+        }
+    }
+
+    /// Asking the engine again for the arbiter's answer makes sense: it is
+    /// working on what is shown, and nothing else is going on.
+    fn polling(&self) -> bool {
+        self.arbitrating.is_some_and(|since| since.elapsed() < ARBITER_LIMIT)
+            && !self.preedit.is_empty()
+            && !self.window_open
+            && self.menu.is_none()
+            && self.behind == 0
+            && !self.stale
     }
 
     /// "casual" or "formal".
@@ -933,6 +967,11 @@ impl<E: Engine> Controller<E> {
 
     /// Copy the state the engine sent, and keep the text it wants committed.
     fn absorb(&mut self, response: &Response) {
+        if !response.arbitrating {
+            self.arbitrating = None;
+        } else if self.arbitrating.is_none() {
+            self.arbitrating = Some(Instant::now());
+        }
         self.preedit.clone_from(&response.preedit);
         self.pending.clone_from(&response.pending);
         self.caret = response.caret;
@@ -1053,7 +1092,13 @@ impl<E: Engine> Controller<E> {
     /// Returns text the engine committed meanwhile.
     pub fn flush(&mut self) -> Option<String> {
         if self.queued.is_empty() {
-            return None;
+            if self.polling() {
+                // The arbiter's answer, if it has come: a new preedit.
+                if self.exchange(&Op::State).is_err() {
+                    self.arbitrating = None;
+                }
+            }
+            return self.take_committed();
         }
         if self.exchange(&Op::State).is_err() && self.queued_since.is_some_and(|t| t.elapsed() > self.starting_limit) {
             self.lost();
@@ -1122,6 +1167,7 @@ impl<E: Engine> Controller<E> {
         self.window_open = false;
         self.remove_armed = None;
         self.prefix = false;
+        self.arbitrating = None;
     }
 
     /// The engine is gone (or the text is needed now and it does not
@@ -1450,6 +1496,9 @@ mod tests {
         removed: Vec<String>,
         /// The next dictionary operation fails for this reason.
         refuse: Option<&'static str>,
+        /// The arbiter is deciding: this many more `state` requests are
+        /// answered "arbitrating", then 字 becomes 決.
+        deciding: Option<usize>,
     }
 
     impl Engine for Fake {
@@ -1529,6 +1578,19 @@ mod tests {
             if let Some(flushed) = self.flush.take() {
                 response.commit = Some(flushed + response.commit.as_deref().unwrap_or(""));
             }
+            match (self.deciding, op) {
+                (Some(0), Op::State) => {
+                    self.text = self.text.replace('字', "決");
+                    self.deciding = None;
+                }
+                (Some(n), _) => {
+                    response.arbitrating = true;
+                    if *op == Op::State {
+                        self.deciding = Some(n - 1);
+                    }
+                }
+                _ => {}
+            }
             response.preedit = format!("{}{}", self.text, self.pending);
             response.pending = self.pending.clone();
             response.segments = self.text.chars().map(String::from).collect();
@@ -1566,6 +1628,44 @@ mod tests {
 
     fn eaten(commit: Option<&str>) -> Outcome {
         Outcome { eaten: true, commit: commit.map(str::to_owned), ..Outcome::default() }
+    }
+
+    #[test]
+    fn arbiter_answer_is_asked_for() {
+        let mut c = Controller::new(Fake { deciding: Some(2), ..Fake::default() });
+        for k in "ji3".chars() {
+            c.key_down(key(k));
+        }
+        assert_eq!(c.preedit(), "字");
+        assert_eq!(c.retry_after(), Some(ARBITER_POLL));
+        assert_eq!(c.flush(), None);
+        assert_eq!(c.flush(), None);
+        assert_eq!(c.preedit(), "字");
+        // The answer: the preedit changes, and there is nothing more to ask.
+        assert_eq!(c.flush(), None);
+        assert_eq!(c.preedit(), "決");
+        assert_eq!(c.retry_after(), None);
+        let states = c.engine.log.iter().filter(|op| **op == Op::State).count();
+        assert_eq!(states, 3);
+    }
+
+    #[test]
+    fn no_asking_with_the_candidate_window_open() {
+        let mut c = Controller::new(Fake { deciding: Some(5), ..Fake::default() });
+        for k in "ji3".chars() {
+            c.key_down(key(k));
+        }
+        assert!(c.retry_after().is_some());
+        c.key_down(code(vk::DOWN));
+        assert!(c.candidate_list().is_some());
+        assert_eq!(c.retry_after(), None);
+        // Committing ends it too.
+        let mut c = Controller::new(Fake { deciding: Some(5), ..Fake::default() });
+        for k in "ji3".chars() {
+            c.key_down(key(k));
+        }
+        c.key_down(code(vk::RETURN));
+        assert_eq!(c.retry_after(), None);
     }
 
     #[test]

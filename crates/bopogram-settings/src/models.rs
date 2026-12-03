@@ -24,6 +24,8 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Posted to the window when a pack has been prepared (or failed to be).
 pub const WM_PACK_DONE: u32 = WM_APP + 1;
+/// Posted when an arbiter pack has been added (or failed to be).
+pub const WM_ARBITER_DONE: u32 = WM_APP + 2;
 
 /// The tiers in the order the window shows them.
 pub const TIERS: [&str; 4] = ["off", "lite", "standard", "advanced"];
@@ -74,6 +76,12 @@ fn explain(error: &str) -> String {
         "沒有上一版可以回復。"
     } else if error.contains("engine still running") {
         "引擎還在使用舊的檔案：請先按「重新啟動引擎」，再試一次。"
+    } else if error.contains("arbiter self-test failed") {
+        "裁決模型的自我檢查沒有通過，沒有加入。"
+    } else if error.contains("an arbiter pack") {
+        "這是裁決模型包，請用「加入裁決模型…」。"
+    } else if error.contains("not an arbiter pack") {
+        "這不是裁決模型包。"
     } else if error.contains("charlm tier pack") {
         "這是 charlm 等級包，請用「加入等級…」。"
     } else if error.contains("is a model pack") {
@@ -89,6 +97,9 @@ pub struct Status {
     pub previous: Option<String>,
     pub tier: Option<String>,
     pub tiers: Vec<String>,
+    /// The arbiter's pack is installed, and it is on.
+    pub arbiter_installed: bool,
+    pub arbiter_on: bool,
 }
 
 pub fn status(root: &Path) -> Option<Status> {
@@ -103,17 +114,29 @@ pub fn status(root: &Path) -> Option<Status> {
             .and_then(Value::as_array)
             .map(|a| a.iter().filter_map(|t| t.as_str().map(str::to_owned)).collect())
             .unwrap_or_default(),
+        arbiter_installed: v.pointer("/arbiter/installed").and_then(Value::as_bool).unwrap_or(false),
+        arbiter_on: v.pointer("/arbiter/on").and_then(Value::as_bool).unwrap_or(false),
     })
 }
 
 /// Prepare `zip` on a thread; `WM_PACK_DONE` is posted to `window` when done.
 pub fn start_prepare(window: HWND, root: PathBuf, zip: PathBuf) {
+    start(window, root, "prepare", zip, WM_PACK_DONE);
+}
+
+/// Add an arbiter pack on a thread (unpacking and testing 0.6 GB takes a
+/// while); `WM_ARBITER_DONE` is posted to `window` when done.
+pub fn start_add_arbiter(window: HWND, root: PathBuf, zip: PathBuf) {
+    start(window, root, "add-arbiter", zip, WM_ARBITER_DONE);
+}
+
+fn start(window: HWND, root: PathBuf, action: &'static str, zip: PathBuf, done: u32) {
     let target = window.0 as isize;
     std::thread::spawn(move || {
-        let result = run(&root, &["prepare", &zip.to_string_lossy()]);
+        let result = run(&root, &[action, &zip.to_string_lossy()]);
         *PREPARED.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
         unsafe {
-            let _ = PostMessageW(Some(HWND(target as *mut _)), WM_PACK_DONE, WPARAM(0), LPARAM(0));
+            let _ = PostMessageW(Some(HWND(target as *mut _)), done, WPARAM(0), LPARAM(0));
         }
     });
 }

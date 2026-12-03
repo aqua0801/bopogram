@@ -198,6 +198,9 @@ pub struct Response {
     pub reason: Option<String>,
     /// What `dict_remove` did: "user" (removed) or "excluded".
     pub removed: Option<String>,
+    /// The engine's arbiter is still deciding this composition in the
+    /// background: ask again ("state") shortly, the preedit may change.
+    pub arbitrating: bool,
 }
 
 impl Response {
@@ -238,6 +241,7 @@ impl Response {
             commit: text("commit"),
             reason: text("reason"),
             removed: text("removed"),
+            arbitrating: value.get("arbitrating").and_then(Value::as_bool).unwrap_or(false),
         })
     }
 }

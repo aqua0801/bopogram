@@ -19,7 +19,7 @@ use std::rc::Rc;
 
 use serde_json::Value;
 
-use crate::arbiter::Arbiter;
+use crate::arbiter::{Key, Worker};
 use crate::charlm::CharLM;
 use crate::context::context_state;
 use crate::decoder::{BiasExempt, Decoder, ExtraScore, Style};
@@ -41,15 +41,19 @@ impl Rerank {
     /// Pick among the decoder's `top` best results (`Engine.rescore` in engine.py).
     /// The session cache's bonus is counted once more here: the character
     /// model barely uses earlier text and would otherwise undo it.
+    ///
+    /// Returns the arbiter's request when it works in the background and its
+    /// answer is not known yet: the choice is then the re-ranker's for now.
     pub fn rescore(
         &self,
         decoder: &mut Decoder,
         context: &str,
         cache: Option<&RefCell<SessionCache>>,
         arbiter: Option<&Arbitration>,
-    ) {
+    ) -> Option<Key> {
+        let mut waiting = None;
         if decoder.syllables.is_empty() {
-            return;
+            return None;
         }
         let mut hyps = decoder.nbest(self.top);
         // The character model does not know the user's words and must not overrule
@@ -75,7 +79,7 @@ impl Rerank {
             let total: Vec<f64> = (0..hyps.len()).map(|i| hyps[i].1 + self.weight * lm[i] + extra[i]).collect();
             let mut best = argmax(&total);
             if let Some(arbiter) = arbiter {
-                best = arbiter.pick(context, &texts, &total, best);
+                (best, waiting) = arbiter.pick(context, &texts, &total, best);
             }
             // Formal style: 的 / 地 / 得 stay as the n-gram model has them. The character
             // model learned from blogs, which write 的 for all three; in casual style the
@@ -85,6 +89,7 @@ impl Rerank {
             }
             decoder.choice = Some(hyps.swap_remove(best).0);
         }
+        waiting
     }
 }
 
@@ -102,7 +107,11 @@ fn argmax(values: &[f64]) -> usize {
 /// The arbiter and when it decides ("arbiter" in the config;
 /// `Engine.arbitrate` in engine.py, `prototype/docs/arbiter-native.md`).
 pub struct Arbitration {
-    pub model: RefCell<Arbiter>,
+    pub worker: Worker,
+    /// Do not wait for the arbiter: the input method's host sets this. The
+    /// re-ranker's choice is shown until the answer comes (`Session::settle`).
+    /// Off, every call waits, as the prototype computes (eval, `serve`).
+    pub background: std::cell::Cell<bool>,
     /// Contexts shorter than this (in characters) use `short`.
     pub short_context: usize,
     /// (margin, weight) for short and for long contexts.
@@ -113,20 +122,34 @@ pub struct Arbitration {
 impl Arbitration {
     /// The result to show given the combined scores `z` of `texts` (`pick`
     /// is the best of them): unchanged unless the best two are within the
-    /// margin; then the best of `z + weight · arbiter score`.
-    pub fn pick(&self, context: &str, texts: &[String], z: &[f64], pick: usize) -> usize {
+    /// margin; then the best of `z + weight · arbiter score`. In the
+    /// background, while the arbiter's answer is not known: `pick` and the
+    /// request to wait for.
+    pub fn pick(&self, context: &str, texts: &[String], z: &[f64], pick: usize) -> (usize, Option<Key>) {
         if z.len() < 2 {
-            return pick;
+            return (pick, None);
         }
         let (margin, weight) = if context.chars().count() >= self.short_context { self.long } else { self.short };
         let mut top = z.to_vec();
         top.sort_by(|a, b| b.total_cmp(a));
         if top[0] - top[1] > margin {
-            return pick;
+            return (pick, None);
         }
-        let llm = self.model.borrow_mut().score(context, texts);
+        let key = Worker::key(context, texts);
+        let llm = match self.worker.get(&key) {
+            Some(scores) => scores,
+            None if self.background.get() => {
+                self.worker.submit(&key);
+                return (pick, Some(key));
+            }
+            None => match self.worker.wait(&key, None) {
+                Some(scores) => scores,
+                // The worker is gone: as without the arbiter.
+                None => return (pick, None),
+            },
+        };
         let total: Vec<f64> = z.iter().zip(&llm).map(|(z, a)| z + weight * a).collect();
-        argmax(&total)
+        (argmax(&total), None)
     }
 }
 
@@ -150,7 +173,8 @@ fn load_arbiter(cfg: &Value, base: &Path) -> io::Result<Option<Arbitration>> {
         None => default,
     };
     Ok(Some(Arbitration {
-        model: RefCell::new(Arbiter::load(&path)?),
+        worker: Worker::start(&path)?,
+        background: std::cell::Cell::new(false),
         short_context: c.get("short_context").and_then(Value::as_u64).map_or(20, |v| v as usize),
         short: setting("short", (1.5, 0.25)),
         long: setting("long", (4.0, 1.0)),
@@ -472,11 +496,12 @@ impl Engine {
         self.charlm.as_ref().map_or(5, |c| c.top)
     }
 
-    /// Refresh a decoder's model scores after its buffer changed (no-op without models).
-    pub fn rescore(&self, decoder: &mut Decoder, context: &str) {
-        if let Some(c) = &self.charlm {
-            c.rescore(decoder, context, self.session_cache.as_deref(), self.arbiter.as_deref());
-        }
+    /// Refresh a decoder's model scores after its buffer changed (no-op without
+    /// models). Returns the arbiter's request when its answer is still to come
+    /// (in the background only).
+    pub fn rescore(&self, decoder: &mut Decoder, context: &str) -> Option<Key> {
+        let c = self.charlm.as_ref()?;
+        c.rescore(decoder, context, self.session_cache.as_deref(), self.arbiter.as_deref())
     }
 
     /// Rebuild the dictionary's user layer after the user's dictionary changed.
@@ -527,7 +552,7 @@ impl Engine {
             self.decoder.push(s.clone());
         }
         if let Some(c) = self.charlm.clone() {
-            c.rescore(&mut self.decoder, context, self.session_cache.as_deref(), self.arbiter.as_deref());
+            let _ = c.rescore(&mut self.decoder, context, self.session_cache.as_deref(), self.arbiter.as_deref());
         }
         let top = self.charlm_top();
         let decoder = &self.decoder;

@@ -20,6 +20,7 @@ powershell -ExecutionPolicy Bypass -File crates\installer\release.ps1 -ModelsVer
 | `bopogram_<版本>_amd64.deb` | Debian／Ubuntu |
 | `bopogram-models-<模型版本>.zip` | 模型包（WSL 的 `prototype/tools/make_model_pack.py`） |
 | `bopogram-charlm-lite-<模型版本>.zip`、`bopogram-charlm-advanced-<模型版本>.zip` | charlm 額外等級（`installer/make_tier_pack.py`） |
+| `bopogram-arbiter-<版本>.zip` | 選用的裁決模型（`installer/make_arbiter_pack.py`，約 600 MB），在設定程式按「加入裁決模型…」 |
 | `SHA256SUMS.txt` | 以上每個檔案的 SHA-256 |
 
 `release.ps1` 依序：

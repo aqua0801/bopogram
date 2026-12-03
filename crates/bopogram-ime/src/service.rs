@@ -132,18 +132,17 @@ fn recent_text(state: &Shared, context: &ITfContext) -> String {
 }
 
 thread_local! {
-    /// Text services with keys waiting for a starting engine.
+    /// Text services with keys waiting for a starting engine, or waiting for
+    /// the engine's arbiter to decide what the composition shows.
     static RETRY: RefCell<Vec<std::rc::Weak<RefCell<State>>>> = const { RefCell::new(Vec::new()) };
 }
 
-/// How often kept keys are offered to a starting engine.
-const RETRY_MS: u32 = 250;
-
-/// Offer the kept keys again shortly, if there are any.
+/// Offer the kept keys again shortly, if there are any; or ask for the
+/// arbiter's answer (`Controller::retry_after`).
 fn retry_later(state: &Shared) {
-    if !with_controller(state, |c| c.waiting()).unwrap_or(false) {
+    let Some(after) = with_controller(state, |c| c.retry_after()).flatten() else {
         return;
-    }
+    };
     let first = RETRY.with(|retry| {
         let mut retry = retry.borrow_mut();
         let first = retry.is_empty();
@@ -154,7 +153,7 @@ fn retry_later(state: &Shared) {
     });
     if first {
         unsafe {
-            SetTimer(None, 0, RETRY_MS, Some(retry_timer));
+            SetTimer(None, 0, after.as_millis().clamp(10, 1000) as u32, Some(retry_timer));
         }
     }
 }

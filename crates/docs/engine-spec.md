@@ -388,5 +388,21 @@ WSL 端的處理結果：ARPA 改為最短的精確 float32 文字，back-off �
   分數最大差 3.6e-15（容許 1e-6）；trace 29 步完全相同；經前綴快取的分數也相同。
 - `eval`（執行包設定加上 arbiter，每音節重排一次）與原型相同：測試集正式 95.3%、口語 96.1%，有前文的測試集 75.0%。
   每音節延遲（同步執行）P50 1.7 ms、P95 74 ms（測試集）；有前文的測試集 P50 2.9 ms、P95 146 ms（原型 numpy P95 660 ms）。
-- 尚未做：在背景執行緒裁決（組字區先顯示原本的結果，算完再換）。目前同步執行，只供 `eval` 與 `convert` 使用；
-  執行包沒有 `arbiter` 這一節，輸入法不受影響。
+- 背景裁決（2026-12-03，使用者確認方案）：
+  - 模型只在自己的執行緒（`arbiter::Worker`）上：請求取最新的一個，較舊的丟掉；算到一半有更新的請求時在層與層之間放棄。
+    結果保留最近 32 組。`Arbitration.background` 由 host 開啟；`serve`、`eval`、`convert` 仍同步等待（對照答案不變）。
+    `serve --background-arbiter` 可在命令列模擬 host。
+  - 背景時，需要裁決而答案未到：先顯示重排的結果，回應帶 `"arbitrating": true`。之後任何請求開頭（`Session::settle`）
+    若答案已到、且組字內容（音節、手動選字、風格、前文）沒變，就再重排一次並套用，結果與同步時相同；內容變了就丟掉。
+  - 送出（`commit`、組字區過長的自動送出）最多等 150 ms，沒等到就照重排的結果送出；已送出的文字不回頭改。
+  - 前文在設定時（`context`）與送出後先算進前綴快取（不會被放棄），組字時只算候選。
+  - 前端（`bopogram-controller`）：回應有 `arbitrating` 時每 40 ms 送一次 `state`（最多 2 秒；候選視窗或片語選單開著時不問），
+    TSF 與 IBus 共用既有的「引擎啟動中」重試機制（`Controller::retry_after`）。
+  - 驗證（有前文的測試集 40 句，逐鍵送進 `serve`）：等答案後送出，40 句與同步完全相同；每鍵 120 ms 的速度、最後一鍵後立即送出，
+    40 句也相同；每鍵沒有間隔（一瞬間打完整句）時 2 句等不到 150 ms，照重排結果送出。背景時每鍵回應 P95 3 ms、最長 9 ms。
+- 選用元件（2026-12-03，使用者確認）：裁決模型包 `bopogram-arbiter-<版本>.zip`（`installer/make_arbiter_pack.py`，
+  約 600 MB：`arbiter.bin`、`arbiter-tokenizer.json`、`LICENSE-arbiter`，以及與模型一起調好的設定 `arbiter.json`）。
+  `bopogram pack add-arbiter ZIP` 檢查、解開到資料夾的 `arbiter\`（與模型包分開，更新模型包不必搬它）、載入並自我測試後開啟；
+  `pack arbiter on|off` 切換；`pack status` 回報 `arbiter`。engine.json 的 `arbiter` 隨模型包更新保留。
+  設定程式的模型區塊：「裁決模型」勾選框（裝了才能勾）與「加入裁決模型…」。開啟時 host 多用約 0.6 GB（權重）
+  加最多 256 MB（前綴快取）。

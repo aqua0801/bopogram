@@ -13,7 +13,10 @@ param(
     # The Rust engine's model files (*.bglm), mapped read-only.
     [string]$Models = "D:\bopogram-data\arpa",
     # Where the sandbox files go. Must be outside the repository.
-    [string]$Work = "D:\bopogram-data\sandbox"
+    [string]$Work = "D:\bopogram-data\sandbox",
+    # Optional: the arbiter's folder (arbiter.bin, arbiter-tokenizer.json),
+    # mapped read-only; the sandbox's runtime copy then turns the arbiter on.
+    [string]$Arbiter = ""
 )
 $ErrorActionPreference = "Stop"
 
@@ -97,6 +100,22 @@ Get-ChildItem $Runtime -Recurse -File |
         }
     }
 
+# The arbiter, in the sandbox's copy of config.json only (written again on
+# every run, after the copy above).
+if ($Arbiter) {
+    if (-not (Test-Path (Join-Path $Arbiter "arbiter.bin"))) { throw "missing: $Arbiter\arbiter.bin" }
+    $configPath = Join-Path $runtimeCopy "config.json"
+    $config = Get-Content -Raw -Encoding UTF8 $configPath | ConvertFrom-Json
+    $section = [pscustomobject]@{
+        model = "C:/bopogram-arbiter/arbiter.bin"; short_context = 20
+        short = [pscustomobject]@{ margin = 1.5; weight = 0.25 }
+        long = [pscustomobject]@{ margin = 4.0; weight = 1.0 }
+    }
+    $config | Add-Member -NotePropertyName arbiter -NotePropertyValue $section -Force
+    [IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json -Depth 10))
+    Write-Output "runtime copy: arbiter on"
+}
+
 function Folder($hostPath, $sandboxPath, $readOnly) {
     "    <MappedFolder>`n      <HostFolder>$hostPath</HostFolder>`n      <SandboxFolder>$sandboxPath</SandboxFolder>`n      <ReadOnly>$readOnly</ReadOnly>`n    </MappedFolder>"
 }
@@ -107,7 +126,9 @@ $folders = @(
     (Folder $runtimeCopy "C:\bopogram-runtime" "false"),
     (Folder $Models "C:\bopogram-models" "true"),
     (Folder $out "C:\out" "false")
-) -join "`n"
+)
+if ($Arbiter) { $folders += (Folder $Arbiter "C:\bopogram-arbiter" "true") }
+$folders = $folders -join "`n"
 $wsb = @"
 <Configuration>
   <Networking>Disable</Networking>

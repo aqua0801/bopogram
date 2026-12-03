@@ -215,7 +215,7 @@ fn build_dict(args: &mut Args) -> io::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-const PACK_USAGE: &str = "usage: bopogram pack {verify ZIP | prepare ZIP | switch | install ZIP | rollback | add-tier ZIP | tier off|lite|standard|advanced | adopt-userdata DIR | status} [--root DIR]";
+const PACK_USAGE: &str = "usage: bopogram pack {verify ZIP | prepare ZIP | switch | install ZIP | rollback | add-tier ZIP | tier off|lite|standard|advanced | add-arbiter ZIP | arbiter on|off | adopt-userdata DIR | status} [--root DIR]";
 
 /// Model packs (`bopogram::pack`). The last line on stdout is a JSON object
 /// saying what happened, for the settings program and the installer.
@@ -247,6 +247,12 @@ fn pack(args: &mut Args) -> io::Result<ExitCode> {
         ("rollback", None) => pack::rollback(&root).and_then(|_| done(pack::status(&root))),
         ("add-tier", Some(z)) => pack::add_tier(&z, &root, &mut progress).and_then(|v| done(json!({"ok": true, "version": v}))),
         ("tier", Some(t)) => pack::set_tier(&root, &t.to_string_lossy()).and_then(|_| done(pack::status(&root))),
+        ("add-arbiter", Some(z)) => {
+            pack::add_arbiter(&z, &root, &mut progress).and_then(|v| done(json!({"ok": true, "version": v})))
+        }
+        ("arbiter", Some(state)) if state.as_os_str() == "on" || state.as_os_str() == "off" => {
+            pack::set_arbiter(&root, state.as_os_str() == "on").and_then(|_| done(pack::status(&root)))
+        }
         ("adopt-userdata", Some(dir)) => {
             pack::adopt_userdata(&root, &dir).and_then(|copied| done(json!({"ok": true, "copied": copied})))
         }
@@ -315,10 +321,16 @@ fn lookup(args: &mut Args, config: Option<&str>) -> io::Result<ExitCode> {
 fn serve(args: &mut Args, config: Option<&str>, models: Option<&Path>) -> io::Result<ExitCode> {
     let layout_name = args.take("--layout").unwrap_or_else(|| "dachen".into());
     let trace = args.take("--trace");
+    // As the input method's host runs it (for testing): the arbiter answers
+    // later, and responses say "arbitrating" meanwhile.
+    let background = args.flag("--background-arbiter");
     let Some(layout) = layout(&layout_name) else {
         return Ok(fail(format!("unknown layout {layout_name:?}")));
     };
     let engine = std::rc::Rc::new(Engine::load(&config_path(config), true, models)?);
+    if let Some(arbiter) = &engine.arbiter {
+        arbiter.background.set(background);
+    }
     let trace: Option<Box<dyn Write>> = match trace {
         Some(path) => Some(Box::new(std::fs::OpenOptions::new().create(true).append(true).open(path)?)),
         None => None,

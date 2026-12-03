@@ -19,6 +19,10 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -259,6 +263,9 @@ pub struct Model {
     cache: Vec<State>,
     /// Threads for the linear layers and the attention.
     pub threads: usize,
+    /// Asked between layers: true gives the work up (the background worker,
+    /// when a newer request is waiting).
+    pub abort: Option<Box<dyn Fn() -> bool>>,
     trace_layers: Option<Vec<Vec<f32>>>,
 }
 
@@ -377,6 +384,7 @@ impl Model {
             inv_freq,
             cache: Vec::new(),
             threads,
+            abort: None,
             trace_layers: None,
         })
     }
@@ -415,8 +423,9 @@ impl Model {
     }
 
     /// The positions of every sequence of `seqs`, computing what no kept
-    /// sequence has, all together layer by layer (as `charlm.rs`).
-    fn positions(&mut self, seqs: &[&[u32]]) -> Vec<Vec<Rc<Pos>>> {
+    /// sequence has, all together layer by layer (as `charlm.rs`). `None`
+    /// if `abort` said so (nothing is kept then).
+    fn positions(&mut self, seqs: &[&[u32]]) -> Option<Vec<Vec<Rc<Pos>>>> {
         let (d, dh) = (self.d, self.dh);
         let (qd, kvd) = (self.n_heads * dh, self.n_kv * dh);
         let group = self.n_heads / self.n_kv;
@@ -497,6 +506,9 @@ impl Model {
             (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut a = vec![0.0f32; m * qd];
         for li in 0..n_layers {
+            if self.abort.as_ref().is_some_and(|abort| abort()) {
+                return None;
+            }
             let layer = &self.layers[li];
             rms_norm(&x, &layer.attn_norm, self.eps, &mut h);
             layer.q.apply(&h, &mut q, threads);
@@ -628,7 +640,7 @@ impl Model {
         while self.cache.len() > 1 && self.prefix_bytes() > PREFIX_BYTES {
             self.cache.remove(0);
         }
-        out
+        Some(out)
     }
 
     fn prefix_bytes(&self) -> usize {
@@ -665,10 +677,11 @@ impl Model {
     }
 
     /// Sum of ln P(seq[i + 1] | seq[..= i]) for i = first .. len - 2, for each
-    /// (seq, first), computed together; added in order in f64.
-    pub fn logp_batch(&mut self, items: &[(&[u32], usize)]) -> Vec<f64> {
+    /// (seq, first), computed together; added in order in f64. `None` if
+    /// `abort` gave the work up.
+    pub fn logp_batch(&mut self, items: &[(&[u32], usize)]) -> Option<Vec<f64>> {
         let seqs: Vec<&[u32]> = items.iter().map(|(s, _)| *s).collect();
-        let all = self.positions(&seqs);
+        let all = self.positions(&seqs)?;
         let mut todo: Vec<Rc<Pos>> = Vec::new();
         for ((seq, first), pos) in items.iter().zip(&all) {
             for p in &pos[*first..seq.len().saturating_sub(1)] {
@@ -684,7 +697,7 @@ impl Model {
             }
         }
         let mut row = vec![0i8; self.d];
-        items
+        let scores = items
             .iter()
             .zip(&all)
             .map(|((seq, first), pos)| {
@@ -695,11 +708,12 @@ impl Model {
                 }
                 total
             })
-            .collect()
+            .collect();
+        Some(scores)
     }
 
     pub fn logp(&mut self, seq: &[u32], first: usize) -> f64 {
-        self.logp_batch(&[(seq, first)])[0]
+        self.logp_batch(&[(seq, first)]).map_or(f64::NAN, |s| s[0])
     }
 
     /// x after the embedding and after each layer for `seq`, from scratch
@@ -752,11 +766,164 @@ impl Arbiter {
         (seqs, first)
     }
 
-    /// ln P(text | context) for each text.
-    pub fn score(&mut self, context: &str, texts: &[String]) -> Vec<f64> {
+    /// ln P(text | context) for each text; `None` if the model's `abort`
+    /// gave the work up.
+    pub fn score(&mut self, context: &str, texts: &[String]) -> Option<Vec<f64>> {
         let (seqs, first) = self.sequences(context, texts);
         let items: Vec<(&[u32], usize)> = seqs.iter().map(|s| (s.as_slice(), first)).collect();
         self.model.logp_batch(&items)
+    }
+}
+
+// -- the worker thread --------------------------------------------------------------
+
+/// What an arbiter call depends on: the context window and the candidates.
+pub type Key = (String, Vec<String>);
+
+struct Job {
+    seq: u64,
+    key: Key,
+    /// Only to compute the context ahead (no candidates, no answer): not
+    /// given up for newer requests, whose work it is anyway.
+    warm: bool,
+}
+
+/// Results kept for asking again (a composition shown, then committed).
+const KEPT_RESULTS: usize = 32;
+
+/// The arbiter on a thread of its own, so that the engine can go on while it
+/// works (`prototype/docs/arbiter-native.md`, "執行方式"). The model lives on
+/// that thread only. Requests are handled newest first: one that is not the
+/// newest when the worker gets to it is dropped, and one being computed is
+/// given up (between layers) as soon as a newer one arrives.
+pub struct Worker {
+    jobs: Sender<Job>,
+    results: Receiver<(Key, Vec<f64>)>,
+    /// The number of the newest request.
+    latest: Arc<AtomicU64>,
+    done: std::cell::RefCell<std::collections::VecDeque<(Key, Vec<f64>)>>,
+    /// The newest request sent (not sent again while it is being computed).
+    asked: std::cell::RefCell<Option<Key>>,
+}
+
+impl Worker {
+    /// Load the model on a new thread; returns once it is loaded.
+    pub fn start(model: &Path) -> io::Result<Worker> {
+        let (jobs, job_rx) = channel::<Job>();
+        let (result_tx, results) = channel();
+        let (loaded_tx, loaded) = channel::<io::Result<()>>();
+        let latest = Arc::new(AtomicU64::new(0));
+        let newest = Arc::clone(&latest);
+        let model = model.to_path_buf();
+        std::thread::Builder::new()
+            .name("bopogram-arbiter".into())
+            .spawn(move || {
+                let mut arbiter = match Arbiter::load(&model) {
+                    Ok(a) => {
+                        let _ = loaded_tx.send(Ok(()));
+                        a
+                    }
+                    Err(e) => {
+                        let _ = loaded_tx.send(Err(e));
+                        return;
+                    }
+                };
+                while let Ok(mut job) = job_rx.recv() {
+                    while let Ok(newer) = job_rx.try_recv() {
+                        job = newer;
+                    }
+                    let (seq, check) = (job.seq, Arc::clone(&newest));
+                    arbiter.model.abort =
+                        if job.warm { None } else { Some(Box::new(move || check.load(Ordering::Relaxed) != seq)) };
+                    if job.warm {
+                        // The context alone: its positions stay in the prefix cache.
+                        let _ = arbiter.score(&job.key.0, &[String::new()]);
+                        continue;
+                    }
+                    if let Some(scores) = arbiter.score(&job.key.0, &job.key.1) {
+                        if result_tx.send((job.key, scores)).is_err() {
+                            return;
+                        }
+                    }
+                }
+            })?;
+        loaded.recv().map_err(|_| io::Error::other("the arbiter thread failed while loading"))??;
+        Ok(Worker {
+            jobs,
+            results,
+            latest,
+            done: Default::default(),
+            asked: Default::default(),
+        })
+    }
+
+    pub fn key(context: &str, texts: &[String]) -> Key {
+        (context_window(context).to_owned(), texts.to_vec())
+    }
+
+    fn keep(&self, key: Key, scores: Vec<f64>) {
+        let mut done = self.done.borrow_mut();
+        if self.asked.borrow().as_ref() == Some(&key) {
+            *self.asked.borrow_mut() = None;
+        }
+        done.push_back((key, scores));
+        if done.len() > KEPT_RESULTS {
+            done.pop_front();
+        }
+    }
+
+    /// The scores for `key` if they are known (results that arrived are taken in).
+    pub fn get(&self, key: &Key) -> Option<Vec<f64>> {
+        while let Ok((k, scores)) = self.results.try_recv() {
+            self.keep(k, scores);
+        }
+        self.done.borrow().iter().rev().find(|(k, _)| k == key).map(|(_, s)| s.clone())
+    }
+
+    /// Ask for `key` (unless it is the request being worked on).
+    pub fn submit(&self, key: &Key) {
+        if self.asked.borrow().as_ref() == Some(key) {
+            return;
+        }
+        let seq = self.latest.fetch_add(1, Ordering::Relaxed) + 1;
+        *self.asked.borrow_mut() = Some(key.clone());
+        let _ = self.jobs.send(Job { seq, key: key.clone(), warm: false });
+    }
+
+    /// Compute the context's state ahead, while nothing is asked: the
+    /// requests of the composition that follows then only compute their
+    /// candidates. Changes no score.
+    pub fn prepare(&self, context: &str) {
+        let seq = self.latest.fetch_add(1, Ordering::Relaxed) + 1;
+        *self.asked.borrow_mut() = None;
+        let _ = self.jobs.send(Job { seq, key: (context_window(context).to_owned(), Vec::new()), warm: true });
+    }
+
+    /// Wait for the scores of `key` (asked for before), at most `limit`
+    /// (`None`: as long as it takes). `None` if they did not come in time
+    /// or the worker is gone.
+    pub fn wait(&self, key: &Key, limit: Option<Duration>) -> Option<Vec<f64>> {
+        if let Some(scores) = self.get(key) {
+            return Some(scores);
+        }
+        self.submit(key);
+        let deadline = limit.map(|l| Instant::now() + l);
+        loop {
+            let got = match deadline {
+                None => self.results.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                Some(d) => self.results.recv_timeout(d.saturating_duration_since(Instant::now())),
+            };
+            match got {
+                Ok((k, scores)) => {
+                    let mine = k == *key;
+                    self.keep(k, scores.clone());
+                    if mine {
+                        return Some(scores);
+                    }
+                }
+                Err(_) => return None,
+            }
+        }
     }
 }
 

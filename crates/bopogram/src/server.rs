@@ -88,6 +88,9 @@ fn handle(session: &mut Session, req: &Map<String, Value>) -> Result<Map<String,
     let op = req.get("op").and_then(Value::as_str).unwrap_or("");
     let mut res = Map::new();
     let mut ok = true;
+    // The arbiter's background answer, if it has come (the front end asks
+    // with "state" while "arbitrating" is set).
+    session.settle(std::time::Duration::ZERO);
     let int = |name: &str, default: i64| {
         py_int(req.get(name), default).ok_or_else(|| BadRequest(format!("ValueError: bad {name:?}")))
     };
@@ -157,6 +160,9 @@ fn handle(session: &mut Session, req: &Map<String, Value>) -> Result<Map<String,
     res.insert("syllables".into(), state.syllables.into());
     res.insert("segments".into(), state.segments.into());
     res.insert("style".into(), state.style.name().into());
+    if session.arbitrating() {
+        res.insert("arbitrating".into(), Value::Bool(true));
+    }
     Ok(res)
 }
 

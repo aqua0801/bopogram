@@ -164,6 +164,13 @@ fn run_builtin(cfg: &EngineConfig, models: Option<PathBuf>, router: &Router) {
             std::process::exit(1);
         }
     };
+    // Typing never waits for the arbiter: its answer replaces the choice
+    // shown when it comes (the input method asks again while a response
+    // says "arbitrating"); committing waits for it a little.
+    if let Some(arbiter) = &engine.arbiter {
+        arbiter.background.set(true);
+        log!("arbiter on (background)");
+    }
     let trace: Option<Box<dyn Write>> = match &cfg.trace {
         Some(path) => {
             log!("TRACE IS ON: everything typed is written to {}", path.display());
