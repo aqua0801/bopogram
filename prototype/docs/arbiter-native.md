@@ -124,6 +124,9 @@ charlm 重排算出每個結果的合計分數 `z = n-gram ＋ weight × charlm 
 設定（`config.json` 的 `arbiter`）：`{"model": "arbiter/arbiter.bin", "short_context": 20,
 "short": {"margin": 1.5, "weight": 0.25}, "long": {"margin": 4.0, "weight": 1.0}}`。沒有這一節就不裁決。
 這組參數只在 Qwen3-0.6B（int8）上調過，換模型要重新挑。
+Windows 的選用模型包（`crates/installer/make_arbiter_pack.py` 產生）把這組參數寫在包裡的 `arbiter.json`；
+換模型或重新調參數時，要通知 Windows 端改這個檔（2026-12-03）。
+Rust 引擎在輸入法中背景裁決，`serve`／`eval` 仍同步算，所以包含裁決的對照答案照原型的結果比。
 
 ## 執行方式（Rust 端的建議）
 
