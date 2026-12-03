@@ -145,6 +145,7 @@ Windows 端要寫的是 `crates/` 底下的前端。先讀完專案規則（本�
 | `style` | 目前的模式（`casual`／`formal`） |
 | `candidates` | `[{"word": "在家", "start": 1, "length": 2}, ...]`，長詞在前 |
 | `commit` | 要送進文件的文字。任何回應都可能出現 |
+| `arbitrating` | 選用，只有 Rust 引擎開啟裁決模型時才會出現（`true`）：組字區是暫時的結果，背景裁決算完可能換掉。前端應在組字區不為空、沒開候選視窗或片語選單時定期送 `state`，直到回應不再帶這個欄位（細節見 `crates/docs/frontend-spec.md`「背景裁決」）。Python 原型的裁決是同步的，不會送出這個欄位 |
 | `error` | `ok` 為 false 時的原因 |
 | `reason` | 詞庫操作失敗時給程式判斷的原因：`userdict-handoff.md` 列出的那些，另加 `write_failed`（檔案寫不進去，詞庫維持原狀） |
 
