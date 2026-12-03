@@ -19,6 +19,7 @@ use std::rc::Rc;
 
 use serde_json::Value;
 
+use crate::arbiter::Arbiter;
 use crate::charlm::CharLM;
 use crate::context::context_state;
 use crate::decoder::{BiasExempt, Decoder, ExtraScore, Style};
@@ -40,7 +41,13 @@ impl Rerank {
     /// Pick among the decoder's `top` best results (`Engine.rescore` in engine.py).
     /// The session cache's bonus is counted once more here: the character
     /// model barely uses earlier text and would otherwise undo it.
-    pub fn rescore(&self, decoder: &mut Decoder, context: &str, cache: Option<&RefCell<SessionCache>>) {
+    pub fn rescore(
+        &self,
+        decoder: &mut Decoder,
+        context: &str,
+        cache: Option<&RefCell<SessionCache>>,
+        arbiter: Option<&Arbitration>,
+    ) {
         if decoder.syllables.is_empty() {
             return;
         }
@@ -65,12 +72,10 @@ impl Rerank {
                 }
                 _ => vec![0.0; hyps.len()],
             };
-            let total = |i: usize| hyps[i].1 + self.weight * lm[i] + extra[i];
-            let mut best = 0;
-            for i in 1..hyps.len() {
-                if total(i) > total(best) {
-                    best = i;
-                }
+            let total: Vec<f64> = (0..hyps.len()).map(|i| hyps[i].1 + self.weight * lm[i] + extra[i]).collect();
+            let mut best = argmax(&total);
+            if let Some(arbiter) = arbiter {
+                best = arbiter.pick(context, &texts, &total, best);
             }
             // Formal style: 的 / 地 / 得 stay as the n-gram model has them. The character
             // model learned from blogs, which write 的 for all three; in casual style the
@@ -81,6 +86,75 @@ impl Rerank {
             decoder.choice = Some(hyps.swap_remove(best).0);
         }
     }
+}
+
+/// The first index of the largest value.
+fn argmax(values: &[f64]) -> usize {
+    let mut best = 0;
+    for i in 1..values.len() {
+        if values[i] > values[best] {
+            best = i;
+        }
+    }
+    best
+}
+
+/// The arbiter and when it decides ("arbiter" in the config;
+/// `Engine.arbitrate` in engine.py, `prototype/docs/arbiter-native.md`).
+pub struct Arbitration {
+    pub model: RefCell<Arbiter>,
+    /// Contexts shorter than this (in characters) use `short`.
+    pub short_context: usize,
+    /// (margin, weight) for short and for long contexts.
+    pub short: (f64, f64),
+    pub long: (f64, f64),
+}
+
+impl Arbitration {
+    /// The result to show given the combined scores `z` of `texts` (`pick`
+    /// is the best of them): unchanged unless the best two are within the
+    /// margin; then the best of `z + weight · arbiter score`.
+    pub fn pick(&self, context: &str, texts: &[String], z: &[f64], pick: usize) -> usize {
+        if z.len() < 2 {
+            return pick;
+        }
+        let (margin, weight) = if context.chars().count() >= self.short_context { self.long } else { self.short };
+        let mut top = z.to_vec();
+        top.sort_by(|a, b| b.total_cmp(a));
+        if top[0] - top[1] > margin {
+            return pick;
+        }
+        let llm = self.model.borrow_mut().score(context, texts);
+        let total: Vec<f64> = z.iter().zip(&llm).map(|(z, a)| z + weight * a).collect();
+        argmax(&total)
+    }
+}
+
+/// The arbiter named by the config, if any; `None` (with a warning) when
+/// its model file is missing.
+fn load_arbiter(cfg: &Value, base: &Path) -> io::Result<Option<Arbitration>> {
+    let Some(c) = cfg.get("arbiter").filter(|c| c.is_object() && !c.as_object().is_some_and(|o| o.is_empty())) else {
+        return Ok(None);
+    };
+    let model = c.get("model").and_then(Value::as_str).ok_or_else(|| invalid("config: \"arbiter\" without \"model\"".into()))?;
+    let path = base.join(model);
+    if !path.exists() {
+        eprintln!("warning: {} is missing; the arbiter is off", path.display());
+        return Ok(None);
+    }
+    let setting = |name: &str, default: (f64, f64)| match c.get(name).filter(|v| !v.is_null()) {
+        Some(v) => (
+            v.get("margin").and_then(Value::as_f64).unwrap_or(default.0),
+            v.get("weight").and_then(Value::as_f64).unwrap_or(default.1),
+        ),
+        None => default,
+    };
+    Ok(Some(Arbitration {
+        model: RefCell::new(Arbiter::load(&path)?),
+        short_context: c.get("short_context").and_then(Value::as_u64).map_or(20, |v| v as usize),
+        short: setting("short", (1.5, 0.25)),
+        long: setting("long", (4.0, 1.0)),
+    }))
 }
 
 /// `b` differs from `a` only where both have one of 的 / 地 / 得.
@@ -267,6 +341,8 @@ pub struct Engine {
     pub charlm: Option<Rc<Rerank>>,
     /// Words of recently committed text (memory only), if the config enables it.
     pub session_cache: Option<Rc<RefCell<SessionCache>>>,
+    /// The arbiter, if the config names one (it needs the character model).
+    pub arbiter: Option<Rc<Arbitration>>,
 }
 
 impl Engine {
@@ -345,6 +421,7 @@ impl Engine {
         let (word_penalty, eos_weight) = (get_f64("word_penalty"), get_f64("eos_weight"));
         let word_bias = Rc::new(word_bias);
         let charlm = load_charlm(&cfg, base, model_dir)?.map(Rc::new);
+        let arbiter = if charlm.is_some() { load_arbiter(&cfg, base)?.map(Rc::new) } else { None };
         let session_cache = SessionCache::from_config(&cfg, &lexicon, &lm).map(|c| Rc::new(RefCell::new(c)));
         let mut decoder = Decoder::new(
             Rc::clone(&lexicon),
@@ -376,6 +453,7 @@ impl Engine {
             word_bias,
             charlm,
             session_cache,
+            arbiter,
         })
     }
 
@@ -397,7 +475,7 @@ impl Engine {
     /// Refresh a decoder's model scores after its buffer changed (no-op without models).
     pub fn rescore(&self, decoder: &mut Decoder, context: &str) {
         if let Some(c) = &self.charlm {
-            c.rescore(decoder, context, self.session_cache.as_deref());
+            c.rescore(decoder, context, self.session_cache.as_deref(), self.arbiter.as_deref());
         }
     }
 
@@ -449,7 +527,7 @@ impl Engine {
             self.decoder.push(s.clone());
         }
         if let Some(c) = self.charlm.clone() {
-            c.rescore(&mut self.decoder, context, self.session_cache.as_deref());
+            c.rescore(&mut self.decoder, context, self.session_cache.as_deref(), self.arbiter.as_deref());
         }
         let top = self.charlm_top();
         let decoder = &self.decoder;

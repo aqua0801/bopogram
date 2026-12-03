@@ -4,7 +4,7 @@
 `cargo deny check licenses`（`crates/deny.toml`）檢查全部都在允許清單內：MIT、Apache-2.0、
 Apache-2.0 WITH LLVM-exception、Unicode-3.0、Unlicense、BSD-3-Clause、Zlib。表示式中有 OR 的取其中允許的一項。
 
-共 129 個套件。`libsqlite3-sys` 內含 SQLite 的 C 原始碼（公眾領域），供設定程式的打字紀錄審核使用。
+共 131 個套件。`libsqlite3-sys` 內含 SQLite 的 C 原始碼（公眾領域），供設定程式的打字紀錄審核使用。
 
 | 套件 | 版本 | 授權 | 平台 | 來源 |
 |---|---|---|---|---|
@@ -100,6 +100,7 @@ Apache-2.0 WITH LLVM-exception、Unicode-3.0、Unlicense、BSD-3-Clause、Zlib�
 | smallvec | 1.16.6 | MIT OR Apache-2.0 | Windows | https://github.com/smallvec/smallvec |
 | syn | 2.0.119 | MIT OR Apache-2.0 | Windows、Linux | https://github.com/dtolnay/syn |
 | syn | 3.0.10 | MIT OR Apache-2.0 | Windows、Linux | https://github.com/dtolnay/syn |
+| tinyvec | 1.13.3 | Zlib OR Apache-2.0 OR MIT | Windows、Linux | https://github.com/Lokathor/tinyvec |
 | toml_datetime | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 | Linux | https://github.com/toml-rs/toml |
 | toml_edit | 0.25.21+spec-1.1.0 | MIT OR Apache-2.0 | Linux | https://github.com/toml-rs/toml |
 | toml_parser | 1.1.7+spec-1.1.0 | MIT OR Apache-2.0 | Linux | https://github.com/toml-rs/toml |
@@ -109,6 +110,7 @@ Apache-2.0 WITH LLVM-exception、Unicode-3.0、Unlicense、BSD-3-Clause、Zlib�
 | typed-path | 0.13.0 | MIT OR Apache-2.0 | Windows、Linux | https://github.com/chipsenkbeil/typed-path |
 | typenum | 1.20.1 | MIT OR Apache-2.0 | Windows、Linux | https://github.com/paholg/typenum |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | Windows、Linux | https://github.com/dtolnay/unicode-ident |
+| unicode-normalization | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | Windows、Linux | https://github.com/unicode-rs/unicode-normalization |
 | uuid | 1.29.3 | Apache-2.0 OR MIT | Linux | https://github.com/uuid-rs/uuid |
 | vcpkg | 0.2.15 | MIT/Apache-2.0 | Windows | https://github.com/mcgoo/vcpkg-rs |
 | windows | 0.62.2 | MIT OR Apache-2.0 | Windows、Linux | https://github.com/microsoft/windows-rs |

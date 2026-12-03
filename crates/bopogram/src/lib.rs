@@ -8,6 +8,8 @@
 //! - `lexicon`: the pronunciation dictionary.
 //! - `decoder`: the lattice and its decoding.
 //! - `charlm`: the character model that re-ranks the decoder's best results.
+//! - `arbiter`, `arbiter_tokenizer`: the optional general language model that
+//!   re-decides the re-ranked choice when the best two are close.
 //! - `context`: the text before the cursor, read into the model state.
 //! - `layout`: keystrokes -> syllables.
 //! - `engine`: the config and one-call conversion.
@@ -17,6 +19,8 @@
 //! - `userdict`, `dictops`: the user's own words and exclusions.
 //! - `user`: personal learning; `typing_log`: the optional local record.
 
+pub mod arbiter;
+pub mod arbiter_tokenizer;
 pub mod charlm;
 pub mod context;
 pub mod decoder;
@@ -35,5 +39,6 @@ pub mod session;
 pub mod session_cache;
 pub mod symbols;
 pub mod typing_log;
+pub mod unicode_tables;
 pub mod user;
 pub mod userdict;

@@ -254,6 +254,7 @@ pub fn run(engine: &mut Engine, opts: &Options, out: &mut dyn io::Write) -> io::
         }
         let charlm = engine.charlm.clone();
         let cache = engine.session_cache.clone();
+        let arbiter = engine.arbiter.clone();
         let decoder = match unigram_decoder.as_mut() {
             Some(d) => {
                 d.reset(None);
@@ -271,7 +272,7 @@ pub fn run(engine: &mut Engine, opts: &Options, out: &mut dyn io::Write) -> io::
             decoder.push(syl.clone());
             if live {
                 if let Some(c) = &charlm {
-                    c.rescore(decoder, context, cache.as_deref());
+                    c.rescore(decoder, context, cache.as_deref(), arbiter.as_deref());
                 }
             }
             text = decoder.best_words().iter().map(|w| &**w).collect();

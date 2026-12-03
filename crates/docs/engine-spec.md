@@ -28,6 +28,7 @@
 | `userdict.py`、`dictops.py` | 使用者詞庫與 `dict_*` 操作 | 是，檔案格式不變 |
 | `typing_log.py` | 打字紀錄 | 是，檔案格式不變 |
 | `charlm.py`、`charlm_native.py` | 字級語言模型重排 | 是，自有格式 `charlm.bin`，不用 ONNX Runtime（見下文） |
+| `arbiter.py` | 裁決模型（Qwen3-0.6B，選用擴充元件） | 是（2026-12-03）：`arbiter.rs`、`arbiter_tokenizer.rs`，自有格式 `arbiter.bin`（見文末） |
 | `server.py`、`cli.py` | 協定迴圈、命令列 | 是 |
 | `neural.py` | 逐位置神經評分 | 否：目前執行包沒有啟用。之後啟用時再移植 |
 | `evaluate.py` | 評估 | 是（`eval` 命令，用來比對正確率與延遲） |
@@ -372,3 +373,20 @@ WSL 端的處理結果：ARPA 改為最短的精確 float32 文字，back-off �
   （佇列為空時為 0）。對照答案六輪 0 差異（`recent` 增為 191 個請求）。
   有前文的測試集（`context_testset.tsv`，40 句）Rust `eval` 與原型相同：65.0%（代名詞 58.8%、主題詞 92.3%、反例 40.0%），
   口語與正式相同；每音節延遲 P50 1.3 ms、P95 3.7–4.0 ms。
+
+### 裁決模型（arbiter，2026-12-03，`prototype/docs/arbiter-native.md`）
+
+- `arbiter.rs`：Qwen3-0.6B 的自有 int8 格式，照原型逐步實作。線性層的輸入每 128 個一組量化，
+  `int8.rs` 加了分組的乘積（`Weights::grouped`、`matmul_part`；VNNI 核心每組有自己的修正值）。
+  權重以 VNNI 排列保存，不另留一份（embedding 與單一輸出從排列後的權重讀回一列），常駐約 0.6 GB，載入約 0.6 秒。
+  前綴快取與 charlm 相同（最近 8 個序列，上限 256 MB），線性層與注意力用 4 個執行緒。
+- `arbiter_tokenizer.rs`：byte-level BPE（NFC 用 `unicode-normalization`；字母、數字的 Unicode 類別表 `unicode_tables.rs`
+  由 Python 3.12 的 `unicodedata`（Unicode 15.0，與原型相同）產生）。
+- 設定 `"arbiter": {"model", "short_context", "short", "long"}`，需要 charlm；模型檔不存在時警告並關閉。
+  `Rerank::rescore` 算出合計分數後交給 `Arbitration::pick`，之後才套用正式模式的的／地／得規則。
+- 驗收（`bopogram arbiter-check MODEL VECTORS`）：分詞 20 例、前文窗口、498 個序列的 token 完全相同；
+  分數最大差 3.6e-15（容許 1e-6）；trace 29 步完全相同；經前綴快取的分數也相同。
+- `eval`（執行包設定加上 arbiter，每音節重排一次）與原型相同：測試集正式 95.3%、口語 96.1%，有前文的測試集 75.0%。
+  每音節延遲（同步執行）P50 1.7 ms、P95 74 ms（測試集）；有前文的測試集 P50 2.9 ms、P95 146 ms（原型 numpy P95 660 ms）。
+- 尚未做：在背景執行緒裁決（組字區先顯示原本的結果，算完再換）。目前同步執行，只供 `eval` 與 `convert` 使用；
+  執行包沒有 `arbiter` 這一節，輸入法不受影響。

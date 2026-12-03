@@ -77,6 +77,7 @@ fn main() -> ExitCode {
         "build-lm" => build_lm(&mut args),
         "lm-probe" => lm_probe(&mut args),
         "charlm-check" => charlm_check(&mut args),
+        "arbiter-check" => arbiter_check(&mut args),
         "charlm-bench" => charlm_bench(&mut args),
         _ => {
             eprintln!("{USAGE}");
@@ -428,6 +429,120 @@ fn charlm_check(args: &mut Args) -> io::Result<ExitCode> {
     );
     println!("through the prefix cache: {cached_bad} differ from the reference");
     println!("from scratch {:.1} ms per sequence; with the cache {:.1} ms", fresh * 1e3 / seqs as f64, cached * 1e3 / all.len().max(1) as f64);
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Development: check the arbiter against the reference's test vectors
+/// (`prototype/tools/arbiter_vectors.py`): the tokenizer, the context window,
+/// the token sequences, and the scores computed from scratch (within 1e-6);
+/// then the same scores again through the prefix cache, timed.
+fn arbiter_check(args: &mut Args) -> io::Result<ExitCode> {
+    use bopogram::arbiter::{context_window, Arbiter};
+    use bopogram::arbiter_tokenizer::pretokenize;
+    use serde_json::Value;
+    let threads = args.take("--threads").map(|t| t.parse::<usize>()).transpose().map_err(|_| io::Error::other("--threads: not a number"))?;
+    let [model, vectors] = args.rest.as_slice() else {
+        return Ok(fail("usage: bopogram arbiter-check MODEL.bin VECTORS.jsonl [--threads N]"));
+    };
+    let started = Instant::now();
+    let mut arb = Arbiter::load(Path::new(model))?;
+    if let Some(t) = threads {
+        arb.model.threads = t;
+    }
+    println!("loaded in {:.1} s, {} threads", started.elapsed().as_secs_f64(), arb.model.threads);
+    let ids = |v: &Value| -> Vec<u32> { v.as_array().into_iter().flatten().filter_map(|x| x.as_u64().map(|x| x as u32)).collect() };
+    let (mut tokens, mut tokens_bad, mut windows_bad, mut seqs, mut seq_bad, mut over, mut worst) = (0, 0, 0, 0, 0, 0, 0.0f64);
+    let mut all = Vec::new();
+    let mut fresh = 0.0;
+    for (n, line) in std::fs::read_to_string(vectors)?.lines().enumerate() {
+        let rec: Value = serde_json::from_str(line).map_err(io::Error::other)?;
+        match rec["kind"].as_str() {
+            Some("tokens") => {
+                tokens += 1;
+                let text = rec["text"].as_str().unwrap_or("");
+                let pieces: Vec<String> = rec["pieces"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(str::to_owned)).collect();
+                let (got_pieces, got_ids) = (pretokenize(text), arb.tok.encode(text));
+                if got_pieces != pieces || got_ids != ids(&rec["ids"]) {
+                    tokens_bad += 1;
+                    eprintln!("line {}: {text:?}: pieces {got_pieces:?} ids {got_ids:?}", n + 1);
+                }
+            }
+            Some("window") => {
+                let len = rec["text_len"].as_u64().unwrap_or(0) as usize;
+                let text: String = "字".repeat(len);
+                let start = len - context_window(&text).chars().count();
+                if Some(start as u64) != rec["start"].as_u64() {
+                    windows_bad += 1;
+                    eprintln!("line {}: window of {len} starts at {start}", n + 1);
+                }
+            }
+            Some("call") => {
+                let context = rec["context"].as_str().unwrap_or("");
+                let texts: Vec<String> = rec["texts"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(str::to_owned)).collect();
+                if Some(context_window(context)) != rec["window"].as_str() {
+                    windows_bad += 1;
+                    eprintln!("line {}: context window differs", n + 1);
+                }
+                let (got, first) = arb.sequences(context, &texts);
+                if let Some(trace) = rec.get("trace").and_then(Value::as_array) {
+                    let seq = ids(&rec["seqs"][0]);
+                    let layers = arb.model.trace(&seq);
+                    let d = arb.model.d_model();
+                    let mut differ = 0;
+                    for (step, (g, w)) in layers.iter().zip(trace).enumerate() {
+                        let w: Vec<f64> = w.as_array().into_iter().flatten().flat_map(|row| row.as_array().into_iter().flatten().filter_map(Value::as_f64)).collect();
+                        let g: Vec<f64> = g[..w.len().min(g.len())].iter().map(|&v| (v as f64 * 1e6).round_ties_even() / 1e6).collect();
+                        let worst_step = g.iter().zip(&w).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+                        if g.len() != w.len() || worst_step > 0.0 {
+                            differ += 1;
+                            if differ <= 5 {
+                                eprintln!("line {}: trace differs at step {step} (largest {worst_step:.2e}, d {d})", n + 1);
+                            }
+                        }
+                    }
+                    println!("trace: {} steps compared, {differ} differ", layers.len().min(trace.len()));
+                }
+                for (i, seq) in got.iter().enumerate() {
+                    seqs += 1;
+                    if *seq != ids(&rec["seqs"][i]) || Some(first as u64) != rec["first"].as_u64() {
+                        seq_bad += 1;
+                        eprintln!("line {}: tokens of {:?} differ", n + 1, texts[i]);
+                        continue;
+                    }
+                    arb.model.clear_cache();
+                    let t = Instant::now();
+                    let score = arb.model.logp(seq, first);
+                    fresh += t.elapsed().as_secs_f64();
+                    let want = rec["logp"][i].as_f64().unwrap_or(f64::NAN);
+                    let diff = (score - want).abs();
+                    if diff.is_nan() || diff > 1e-6 {
+                        over += 1;
+                        eprintln!("line {}: {:?} {score:?} != {want:?} ({:.3e})", n + 1, texts[i], score - want);
+                    }
+                    worst = worst.max(diff);
+                    all.push((seq.clone(), first, want));
+                }
+            }
+            _ => {}
+        }
+    }
+    arb.model.clear_cache();
+    let started = Instant::now();
+    let mut cached_over = 0;
+    for (seq, first, want) in &all {
+        if (arb.model.logp(seq, *first) - want).abs() > 1e-6 {
+            cached_over += 1;
+        }
+    }
+    let cached = started.elapsed().as_secs_f64();
+    println!("tokenizer: {tokens} cases, {tokens_bad} differ; context windows: {windows_bad} differ");
+    println!("{seqs} sequences: tokens differ {seq_bad}, scores over 1e-6 {over}, largest difference {worst:.3e}");
+    println!("through the prefix cache: {cached_over} over 1e-6");
+    println!(
+        "from scratch {:.0} ms per sequence; with the cache {:.0} ms",
+        fresh * 1e3 / seqs.max(1) as f64,
+        cached * 1e3 / all.len().max(1) as f64
+    );
     Ok(ExitCode::SUCCESS)
 }
 
