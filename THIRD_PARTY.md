@@ -58,9 +58,10 @@ Rust 程式的全部相依套件（含間接相依）及其授權列在 `crates/
 
 | 名稱 | 來源 | 授權 | 用途 |
 |---|---|---|---|
-| Breeze-7B-Base-v1_0（MediaTek Research，由 Mistral-7B-v0.1 繼續訓練） | https://huggingface.co/MediaTek-Research/Breeze-7B-Base-v1_0 | Apache-2.0 | 只用於評估：離線替 n-gram 的候選打分數，量出「低信心時交給大模型裁決」的上限（2026-12-02 經同意）。權重放在 `~/bopogram-data/models/`，不進 repo、不散布，輸出不拿來訓練 |
+| Breeze-7B-Base-v1_0（MediaTek Research，由 Mistral-7B-v0.1 繼續訓練） | https://huggingface.co/MediaTek-Research/Breeze-7B-Base-v1_0 | Apache-2.0 | 只用於評估：離線替 n-gram 的候選打分數，量出「低信心時交給大模型裁決」的上限（2026-12-02 經同意）。權重放在 `~/bopogram-data/models/`，不進 repo、不散布。曾試過以其分數當老師微調 charlm（2026-12-02 經同意），未採用，發布的權重不含其影響 |
 | transformers、accelerate | https://github.com/huggingface/transformers 、 https://github.com/huggingface/accelerate | Apache-2.0 | 同上：載入並執行 Breeze（獨立的 Python 環境，`~/bopogram-data/tools/llm-judge`） |
 | bitsandbytes | https://github.com/bitsandbytes-foundation/bitsandbytes | MIT | 同上：4 位元量化，讓 7B 模型放得進 12 GB 顯示卡 |
+| Qwen3-0.6B-Base、Qwen3-1.7B-Base、Qwen3.5-0.8B-Base（Alibaba Qwen） | https://huggingface.co/Qwen/Qwen3-0.6B-Base 、 https://huggingface.co/Qwen/Qwen3-1.7B-Base 、 https://huggingface.co/Qwen/Qwen3.5-0.8B-Base | Apache-2.0 | 只用於評估（2026-12-03 經同意）：量測執行時可用的小模型能保留多少大模型裁決的效果，以及在兩岸用語上是否偏向中國用語。尚未決定是否隨輸入法散布 |
 
 ## 待查證（尚未使用）
 

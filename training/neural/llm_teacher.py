@@ -2,7 +2,7 @@
 character model (prototype/docs/llm-arbiter.md).
 
 Usage (with the evaluation-only environment in ~/bopogram-data/tools/llm-judge):
-    HF_HUB_OFFLINE=1 .venv/bin/python training/neural/llm_teacher.py MODEL_DIR DATA_DIR OUT_DIR \
+    HF_HUB_OFFLINE=1 USE_HUB_KERNELS=NO .venv/bin/python training/neural/llm_teacher.py MODEL_DIR DATA_DIR OUT_DIR \
         [--margin 3] [--context 120] [--rows 4]
 
 DATA_DIR holds make_rerank_data.py shards. Every example whose n-gram first and

@@ -1,8 +1,9 @@
 """Score the re-ranker's candidates with a large language model (evaluation only).
 
 Usage (with the separate environment in ~/bopogram-data/tools/llm-judge; set
-HF_HUB_OFFLINE=1, or transformers fetches compute kernels from the Hub at load time):
-    HF_HUB_OFFLINE=1 .venv/bin/python eval/tools/llm_judge.py MODEL_DIR OUT_JSONL DUMP_JSONL... \
+HF_HUB_OFFLINE=1 and USE_HUB_KERNELS=NO, or transformers fetches compute kernels from the
+Hub at load time):
+    HF_HUB_OFFLINE=1 USE_HUB_KERNELS=NO .venv/bin/python eval/tools/llm_judge.py MODEL_DIR OUT_JSONL DUMP_JSONL... \
         [--margin 4] [--top 5] [--context 300] [--bits 4]
 
 Reads dump_rerank.py output. For each sentence whose best two candidates (by
@@ -34,6 +35,9 @@ def unsure(row: dict, top: int, margin: float) -> bool:
 
 @torch.no_grad()
 def score(model, tok, texts: list[str]) -> list[float]:
+    # A tokenizer that adds no start token (Qwen) would leave each text's first token unscored,
+    # and that token differs between candidates when there is no context.
+    texts = [getattr(tok, "start_text", "") + t for t in texts]
     enc = tok(texts, return_tensors="pt", padding=True, add_special_tokens=True).to(model.device)
     logits = model(**enc).logits[:, :-1]
     target = enc.input_ids[:, 1:]
@@ -65,6 +69,9 @@ def load(path: Path, bits: int):
     tok.padding_side = "right"
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
+    probe = tok("a", add_special_tokens=True).input_ids
+    if tok.bos_token_id is None or probe[0] != tok.bos_token_id:
+        tok.start_text = tok.bos_token or tok.eos_token
     quant = None
     if bits == 4:
         quant = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4",
