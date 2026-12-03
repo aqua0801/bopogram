@@ -29,6 +29,13 @@ Rust 引擎實作同一份協定（`prototype/bopogram/server.py`、`frontend-ha
 | `learning` | 70 | 個人化學習：手動改選後送出、`learning` 關閉時不學、結束時的 `user.json` |
 | `recent` | 191 | 最近用詞（session cache）：記住後選字改變、`clear_recent`、`learning` 關閉時不記、最近打過的「她」不扣 word_bias、「牠」要手動選過才不扣（`session-cache.md`） |
 
+### 開啟裁決的對照答案（2026-12-03）
+
+`~/bopogram-data/golden/arbiter/golden.jsonl`（Windows：`D:\bopogram-data\golden\arbiter\`）：執行包設定加上
+`arbiter` 一節（`config-arbiter.json`，模型 `arbiter/arbiter.bin`，參數見 `arbiter-native.md`）產生，輪次與請求同上。
+原型重播 0 差異；與不裁決的答案相比有 1,284 個回應不同（測試集 472、開發集 780、編輯 23、詞庫 3、學習 6）。
+`serve` 同步裁決，Rust 引擎應完全一致。
+
 ## 執行
 
 ```
