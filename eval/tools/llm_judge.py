@@ -63,8 +63,25 @@ def drop_from_page_cache(directory: Path) -> None:
             os.close(fd)
 
 
+def own_int8(model) -> None:
+    """Simulate the engine's own 8-bit format (prototype/docs/charlm-native.md) on every linear
+    layer: weights rounded per output row (scale = max|row| / 127), inputs per token likewise."""
+    def quant_input(_mod, args):
+        x = args[0]
+        sx = x.abs().amax(-1, keepdim=True).clamp_min(1e-12) / 127
+        return ((x / sx).round().clamp(-127, 127) * sx,) + args[1:]
+    with torch.no_grad():
+        for mod in model.modules():
+            if isinstance(mod, torch.nn.Linear):
+                w = mod.weight
+                sc = w.abs().amax(1, keepdim=True).clamp_min(1e-12) / 127
+                w.copy_((w / sc).round().clamp(-127, 127) * sc)
+                mod.register_forward_pre_hook(quant_input)
+
+
 def load(path: Path, bits: int):
-    """The model (4 or 8 bit, or bf16) on the GPU, and its tokenizer padding on the right."""
+    """The model (4 or 8 bit, bf16, or 0: float32 with the engine's own int8 rounding) on the GPU,
+    and its tokenizer padding on the right."""
     tok = AutoTokenizer.from_pretrained(path)
     tok.padding_side = "right"
     if tok.pad_token is None:
@@ -79,8 +96,11 @@ def load(path: Path, bits: int):
     elif bits == 8:
         quant = BitsAndBytesConfig(load_in_8bit=True)
     model = AutoModelForCausalLM.from_pretrained(path, quantization_config=quant,
-                                                 dtype=torch.bfloat16, device_map="cuda:0")
+                                                 dtype=torch.float32 if bits == 0 else torch.bfloat16,
+                                                 device_map="cuda:0")
     model.eval()
+    if bits == 0:
+        own_int8(model)
     return model, tok
 
 
@@ -92,7 +112,8 @@ def main() -> None:
     ap.add_argument("--margin", type=float, default=4.0)
     ap.add_argument("--top", type=int, default=5)
     ap.add_argument("--context", type=int, default=300, help="characters of earlier text")
-    ap.add_argument("--bits", type=int, default=4, choices=[4, 8, 16])
+    ap.add_argument("--bits", type=int, default=4, choices=[0, 4, 8, 16],
+                    help="0: float32 with the engine's own int8 rounding")
     args = ap.parse_args()
 
     model, tok = load(args.model, args.bits)
