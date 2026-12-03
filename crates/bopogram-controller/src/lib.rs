@@ -393,7 +393,7 @@ const STARTING_LIMIT: Duration = Duration::from_secs(20);
 const STARTING_RETRY: Duration = Duration::from_millis(250);
 /// How often the engine is asked whether its arbiter has decided, and for
 /// how long at most (it answers within a few hundred milliseconds).
-const ARBITER_POLL: Duration = Duration::from_millis(40);
+const ARBITER_POLL: Duration = Duration::from_millis(20);
 const ARBITER_LIMIT: Duration = Duration::from_secs(2);
 /// After giving up on a starting engine, how long "starting" counts as
 /// "unreachable", so that keys reach the application.
