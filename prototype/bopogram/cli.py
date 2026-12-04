@@ -65,6 +65,9 @@ def main(argv: list[str] | None = None) -> int:
     e.add_argument("--nbest", type=int, default=10)
     e.add_argument("--beam", type=int, help="with --dump-nbest: beam width, without merging equal model states")
     e.add_argument("--json", help="write the metrics to this file")
+    e.add_argument("--pronoun-cues", action="append", default=[],
+                   help="TSV id, cue (1/0), note (eval/annotations/pronoun_cues.tsv); may be repeated. "
+                        "Adds the policy score: with no cue, 他/你 in place of 她/它/牠/祂/妳 is right")
     args = ap.parse_args(argv)
 
     if args.cmd == "convert":

@@ -14,6 +14,9 @@ engine; latency is not measured in that case, because the model is not run here.
 
 Scoring: where the output uses the other standard form of a character or word
 (臺/台, 記錄/紀錄, ...; VARIANT_CHARS, VARIANT_WORDS), it counts as right.
+With --pronoun-cues, a third score follows the engine's pronoun rule: in a sentence annotated
+as having no cue, the neutral 他/你 where the answer has 她/它/牠/祂/妳 counts as right (the
+error list then uses this score).
 """
 
 from __future__ import annotations
@@ -53,6 +56,28 @@ def accept_variants(gold: str, hyp: str) -> str:
 
 
 _PRONOUNS = str.maketrans({"她": "他", "它": "他", "牠": "他", "祂": "他"})
+# The engine's rule for pronouns: without a cue in the sentence or its context, write the
+# neutral 他 / 你. Sentences annotated as having no cue (eval/annotations/pronoun_cues.tsv)
+# accept that neutral form where the answer has 她/它/牠/祂/妳; everything else must match.
+_NEUTRAL = {"她": "他", "它": "他", "牠": "他", "祂": "他", "妳": "你"}
+
+
+def load_pronoun_cues(paths) -> set[str]:
+    """Ids annotated as having no cue for their pronouns."""
+    no_cue: set[str] = set()
+    for path in paths:
+        with open(path, encoding="utf-8", newline="") as fh:
+            for row in csv.DictReader(fh, delimiter="\t", quoting=csv.QUOTE_NONE):
+                if row["cue"].strip() == "0":
+                    no_cue.add(row["id"])
+    return no_cue
+
+
+def accept_neutral(gold: str, hyp: str) -> str:
+    """`gold` with 她/它/牠/祂/妳 replaced where `hyp` has the neutral form there."""
+    if len(gold) != len(hyp):
+        return gold
+    return "".join(h if _NEUTRAL.get(g) == h else g for g, h in zip(gold, hyp))
 
 
 class _UnigramLM:
@@ -196,6 +221,8 @@ def run_eval(args) -> int:
     if args.dump_nbest and args.beam:
         decoder.beam, decoder.merge = args.beam, False
     dump = open(args.dump_nbest, "w", encoding="utf-8") if args.dump_nbest and args.system == "bopogram" else None
+    cues = bool(getattr(args, "pronoun_cues", None))
+    no_cue = load_pronoun_cues(args.pronoun_cues) if cues else set()
     stats = defaultdict(lambda: defaultdict(float))
     timings: list[float] = []
     errors: list[str] = []
@@ -216,6 +243,7 @@ def run_eval(args) -> int:
             gold = "".join("的" if s == "˙ㄉㄜ" and g in "地得" and h == "的" else g
                            for g, h, s in zip(gold, hyp, syls))
         gold = accept_variants(gold, hyp)
+        gold_policy = accept_neutral(gold, hyp) if row["id"] in no_cue else gold
         correct_chars = sum(1 for a, b in zip(hyp, gold) if a == b) if len(hyp) == len(gold) else 0
         groups = ["all", row["category"]]
         if OVERLAP_MARK not in (row.get("note") or ""):
@@ -225,16 +253,18 @@ def run_eval(args) -> int:
             s["sentences"] += 1
             s["sentences_correct"] += hyp == gold
             s["sentences_correct_pron"] += hyp.translate(_PRONOUNS) == gold.translate(_PRONOUNS)
+            s["sentences_correct_policy"] += hyp == gold_policy
             s["chars"] += len(gold)
             s["chars_correct"] += correct_chars
-        if hyp != gold:
+        if hyp != (gold_policy if cues else gold):
             errors.append(f"{row['id']}\t{row['category']}\t{gold}\t{hyp}\t{row.get('note') or ''}")
 
     if dump is not None:
         dump.close()
     result = {"system": args.system, "skipped": skipped, "groups": {}}
     print(f"system: {args.system}   (skipped {skipped} rows without usable readings)")
-    print(f"{'group':<24}{'sentences':>10}{'sent.acc':>10}{'char.acc':>10}{'sent.acc(pronouns merged)':>28}")
+    print(f"{'group':<24}{'sentences':>10}{'sent.acc':>10}{'char.acc':>10}{'sent.acc(pronouns merged)':>28}"
+          + (f"{'sent.acc(policy)':>18}" if cues else ""))
     for g in sorted(stats, key=lambda k: (not k.startswith("all"), k)):
         s = stats[g]
         sent_acc = s["sentences_correct"] / s["sentences"]
@@ -243,7 +273,10 @@ def run_eval(args) -> int:
         result["groups"][g] = {"sentences": int(s["sentences"]), "sentence_accuracy": round(sent_acc, 4),
                                "char_accuracy": round(char_acc, 4),
                                "sentence_accuracy_pronouns_merged": round(pron_acc, 4)}
-        print(f"{g:<24}{int(s['sentences']):>10}{sent_acc:>10.1%}{char_acc:>10.1%}{pron_acc:>28.1%}")
+        if cues:
+            result["groups"][g]["sentence_accuracy_policy"] = round(s["sentences_correct_policy"] / s["sentences"], 4)
+        print(f"{g:<24}{int(s['sentences']):>10}{sent_acc:>10.1%}{char_acc:>10.1%}{pron_acc:>28.1%}"
+              + (f"{s['sentences_correct_policy'] / s['sentences']:>18.1%}" if cues else ""))
     ms = [t * 1000 for t in timings]
     result["latency_ms"] = {"p50": round(percentile(ms, 0.5), 3), "p95": round(percentile(ms, 0.95), 3),
                             "mean": round(statistics.fmean(ms), 3) if ms else 0.0, "keystrokes": len(ms)}
