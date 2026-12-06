@@ -62,6 +62,7 @@ Rust 程式的全部相依套件（含間接相依）及其授權列在 `crates/
 | transformers、accelerate | https://github.com/huggingface/transformers 、 https://github.com/huggingface/accelerate | Apache-2.0 | 同上：載入並執行 Breeze（獨立的 Python 環境，`~/bopogram-data/tools/llm-judge`） |
 | bitsandbytes | https://github.com/bitsandbytes-foundation/bitsandbytes | MIT | 同上：4 位元量化，讓 7B 模型放得進 12 GB 顯示卡 |
 | Qwen3-0.6B-Base、Qwen3-1.7B-Base、Qwen3.5-0.8B-Base（Alibaba Qwen） | https://huggingface.co/Qwen/Qwen3-0.6B-Base 、 https://huggingface.co/Qwen/Qwen3-1.7B-Base 、 https://huggingface.co/Qwen/Qwen3.5-0.8B-Base | Apache-2.0 | 只用於評估（2026-12-03 經同意）：量測執行時可用的小模型能保留多少大模型裁決的效果，以及在兩岸用語上是否偏向中國用語。其中 **Qwen3-0.6B-Base** 將以自有 int8 格式隨選用的「裁決」擴充元件散布（2026-12-03 經同意；附 Apache-2.0 授權檔 `LICENSE-arbiter`，`prototype/docs/arbiter-native.md`） |
+| Qwen3-14B、Qwen3-30B-A3B（Alibaba Qwen，官方 GGUF Q4_K_M） | https://huggingface.co/Qwen/Qwen3-14B-GGUF 、 https://huggingface.co/Qwen/Qwen3-30B-A3B-GGUF | Apache-2.0（輸出可用於訓練） | 試做：產生台灣日常打字風格的合成文字（`training/pipeline/synth_generate.py`），評估能否補足口語與技術類語料（2026-12-05，使用者同意試用 14B 與 24B 等級的模型）。只在 WSL 端使用，模型與產生的文字都不散布 |
+| llama.cpp（使用者自行編譯的 Windows CUDA 版） | https://github.com/ggml-org/llama.cpp | MIT | 上述合成文字的推論工具（`llama-server` 只綁定 127.0.0.1，用完即關）。不進執行包，輸入法不使用 |
 
 ## 待查證（尚未使用）
-
