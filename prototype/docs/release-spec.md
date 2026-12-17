@@ -54,7 +54,7 @@ bopogram-models-2026.12/
   NOTICE                      出處與授權（見最後一節）
   LICENSE-models              CC BY-SA 4.0 全文（charlm）
   config.json                 執行設定（模型路徑、權重等）
-  models/ly.bglm  web.bglm  fineweb_small.bglm
+  models/ly.bglm  web.bglm  conv.bglm
   charlm/charlm.bin  charlm.json
   reading_prior.tsv
   dict-source/                教育部原始壓縮檔與三份使用說明（不改動）、dict_extra.tsv
@@ -111,7 +111,7 @@ bopogram-models-2026.12/
    - `prototype/release/`：`NOTICE.txt`、`LICENSE-models.txt`、`selftest.json`（`tools/make_selftest.py` 產生，
      測試句集前 20 句 × 兩種模式，記錄現行引擎的輸出）；
    - `prototype/tools/make_model_pack.py`：只用 Python 標準函式庫的打包工具，Windows 上執行
-     （`.bglm` 只有 Windows 端的 `bopogram build-lm` 能產生）。試打：17 個檔案、376 MB，zip 332 MB。
+     （`.bglm` 只有 Windows 端的 `bopogram build-lm` 能產生）。試打：17 個檔案、376 MB，zip 332 MB（2026-12-17 起 n-gram 改用 conv，`.bglm` 多約 25 MB）。
    模型包裡的 `config.json` 照執行包原樣（模型寫成 `models/*.binary`），引擎依檔名主幹找 `models/*.bglm`。
 2. Windows：`bopogram build-dict`（Rust 移植，與 Python 版逐位元相同）、模型包的驗證與切換、回到上一版、安裝檔（Windows、Linux）、
    Rust 相依套件授權全文、設定程式的介面。
