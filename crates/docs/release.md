@@ -20,12 +20,12 @@ powershell -ExecutionPolicy Bypass -File crates\installer\release.ps1 -ModelsVer
 | `bopogram_<版本>_amd64.deb` | Debian／Ubuntu |
 | `bopogram-models-<模型版本>.zip` | 模型包（WSL 的 `prototype/tools/make_model_pack.py`） |
 | `bopogram-charlm-lite-<模型版本>.zip`、`bopogram-charlm-advanced-<模型版本>.zip` | charlm 額外等級（`installer/make_tier_pack.py`） |
-| `bopogram-arbiter-<版本>.zip` | 選用的裁決模型（`installer/make_arbiter_pack.py`，約 600 MB），在設定程式按「加入裁決模型…」 |
+| `bopogram-arbiter-<模型版本>.zip` | 選用的裁決模型（`installer/make_arbiter_pack.py`，約 600 MB，需要程式 0.3 以上），在設定程式按「加入裁決模型…」 |
 | `SHA256SUMS.txt` | 以上每個檔案的 SHA-256 |
 
 `release.ps1` 依序：
 
-1. 用目前的打包工具產生模型包與兩個等級包，每個都用 `bopogram pack verify` 檢查（有一個不過就停止，不產生發布資料夾）。
+1. 用目前的打包工具產生模型包、兩個等級包與裁決模型包（`D:\bopogram-data\arbiter`），每個都用 `bopogram pack verify` 檢查（有一個不過就停止，不產生發布資料夾）。
 2. Windows 安裝檔兩種（`build.ps1`：建置 64 與 32 位元、`cargo deny check licenses`、`cargo about` 產生授權全文、Inno Setup）。
 3. Linux 程式（musl 交叉編譯）與兩種安裝包（在 WSL 執行 `bopogram-ibus/dist/make-packages.sh`）。
 4. 把要上傳的檔案移到發布資料夾、寫 `SHA256SUMS.txt`，刪除中間檔。

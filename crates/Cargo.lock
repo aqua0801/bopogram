@@ -185,7 +185,7 @@ dependencies = [
 
 [[package]]
 name = "bopogram"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "calamine",
  "serde_json",
@@ -196,7 +196,7 @@ dependencies = [
 
 [[package]]
 name = "bopogram-controller"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bopogram-protocol",
  "serde_json",
@@ -204,7 +204,7 @@ dependencies = [
 
 [[package]]
 name = "bopogram-host"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bopogram",
  "bopogram-protocol",
@@ -214,7 +214,7 @@ dependencies = [
 
 [[package]]
 name = "bopogram-ibus"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bopogram",
  "bopogram-controller",
@@ -225,7 +225,7 @@ dependencies = [
 
 [[package]]
 name = "bopogram-ime"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bopogram-controller",
  "bopogram-protocol",
@@ -236,14 +236,14 @@ dependencies = [
 
 [[package]]
 name = "bopogram-protocol"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "bopogram-settings"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bopogram-protocol",
  "rusqlite",

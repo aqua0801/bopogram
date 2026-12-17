@@ -10,6 +10,7 @@
 #     bopogram-models-<m>.zip             the model pack (prototype/tools/make_model_pack.py)
 #     bopogram-charlm-lite-<m>.zip        extra charlm tiers (make_tier_pack.py)
 #     bopogram-charlm-advanced-<m>.zip
+#     bopogram-arbiter-<m>.zip            the optional arbiter (make_arbiter_pack.py)
 #     SHA256SUMS.txt
 #
 # Upload exactly the files of that folder. Every pack is checked with
@@ -19,6 +20,9 @@ param(
     [Parameter(Mandatory = $true)][string]$ModelsVersion,
     # The lowest program version that reads these packs.
     [string]$Engine = ">=0.2",
+    # The arbiter pack needs a program that has the arbiter.
+    [string]$ArbiterEngine = ">=0.3",
+    [string]$Arbiter = "D:\bopogram-data\arbiter",
     [string]$Out = "D:\bopogram-data\release",
     [string]$Runtime = "D:\bopogram-data\bopogram-runtime",
     [string]$Bglm = "D:\bopogram-data\arpa",
@@ -58,9 +62,11 @@ foreach ($tier in "lite", "advanced") {
     Run $python @("-I", (Join-Path $PSScriptRoot "make_tier_pack.py"), "--tier", $tier, "--version", $ModelsVersion,
         "--engine", "`"$Engine`"", "--charlm", (Join-Path $Runtime "charlm"), "--release", (Join-Path $repo "prototype\release"), $work)
 }
+Run $python @("-I", (Join-Path $PSScriptRoot "make_arbiter_pack.py"), "--version", $ModelsVersion, "--engine", "`"$ArbiterEngine`"",
+    "--model", $Arbiter, $work)
 Cargo @("build", "--release", "-p", "bopogram")
 $modelsZip = Join-Path $work "bopogram-models-$ModelsVersion.zip"
-foreach ($zip in @($modelsZip) + @(Get-ChildItem $work -Filter "bopogram-charlm-*.zip" | ForEach-Object FullName)) {
+foreach ($zip in @($modelsZip) + @(Get-ChildItem $work -Filter "bopogram-*.zip" | Where-Object Name -ne (Split-Path -Leaf $modelsZip) | ForEach-Object FullName)) {
     $check = & (Join-Path $crates "target\release\bopogram.exe") pack verify $zip 2>$null | Select-Object -Last 1
     if ($check -notmatch '"ok":true') { throw "pack verify failed for $zip`: $check" }
     Write-Output "verified $(Split-Path -Leaf $zip): $check"
@@ -78,7 +84,7 @@ Run wsl.exe @("-e", "sh", (Wsl-Path (Join-Path $crates "bopogram-ibus\dist\make-
 # 4. The release folder: exactly the files to upload, and their checksums.
 $names = @("bopogram-setup-$version.exe", "bopogram-setup-$version-full.exe", "bopogram-$version-linux-x86_64.tar.gz",
     "bopogram_${version}_amd64.deb", "bopogram-models-$ModelsVersion.zip",
-    "bopogram-charlm-lite-$ModelsVersion.zip", "bopogram-charlm-advanced-$ModelsVersion.zip")
+    "bopogram-charlm-lite-$ModelsVersion.zip", "bopogram-charlm-advanced-$ModelsVersion.zip", "bopogram-arbiter-$ModelsVersion.zip")
 foreach ($name in $names) { if (-not (Test-Path (Join-Path $work $name))) { throw "missing: $name" } }
 if (Test-Path $final) { Remove-Item $final -Recurse -Force }
 New-Item -ItemType Directory -Force $final | Out-Null

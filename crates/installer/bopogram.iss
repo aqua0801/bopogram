@@ -18,7 +18,7 @@
 ;   - Start menu shortcut to the settings window; starts the host at sign-in
 ; Uninstalling reverses it and asks whether to delete the user's data.
 
-#define AppVersion "0.2.0"
+#define AppVersion "0.3.0"
 #ifndef Out
   #define Out "."
 #endif
